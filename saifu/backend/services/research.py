@@ -102,6 +102,7 @@ def _build_research_prompt(user_data: dict) -> str:
       "form": "个人赛/团队赛",
       "fee": "免费 或 金额",
       "reason": "为什么适合该用户（结合专业、技能、兴趣、目标，80字内）",
+      "benefits": "参加该比赛的具体好处（结合赛制/作品类型/用户目标，60字内，不能套用通用模板）",
       "preparation": "需要准备什么（技能、材料、队友等，60字内）",
       "match_score": 85,
       "focus": "保研加分,能力锻炼,拿奖率高,企业直通 中选1-3个",
@@ -133,7 +134,8 @@ def _build_research_prompt(user_data: dict) -> str:
 - 必须推荐 5-8 个竞赛
 - 优先从 84 项 A 类竞赛知识库中选择
 - 如果用户有 avoid_types 中的类型，坚决不推荐
-- 每个推荐必须给出具体的 reason 和 preparation
+- 每个推荐必须给出具体的 reason、benefits 和 preparation
+- benefits 必须写出该竞赛能带来的具体产出或机会，禁止复用同一段通用话术
 - 综合考虑用户的时间投入、技能水平和参赛目标
 
 ## 风险分析规则
@@ -460,7 +462,7 @@ def run_targeted_research(profile: dict, api_key: str | dict | None = None) -> d
       "official_url": "官网链接（不确定填'待查'）",
       "desc": "200-300字详细描述该竞赛的内容、赛制流程、考核形式、评审标准等",
       "cat": "🏫 学校/教育部类 或 💼 企业类",
-      "benefits": "参加该比赛的具体好处（结合用户目标，60字内）",
+      "benefits": "参加该比赛的具体好处（结合赛制/作品类型/用户目标，60字内，不能套用通用模板）",
       "pitfalls": "该比赛的潜在坑点和注意事项（结合用户情况，60字内）"
     }}
   ],
@@ -484,6 +486,7 @@ def run_targeted_research(profile: dict, api_key: str | dict | None = None) -> d
 - 知识库中有信息时优先用知识库的，LLM 补充分析和建议
 - desc 字段必须 200-300 字详细描述比赛内容（赛制、流程、考核形式）
 - reason 要结合用户的具体情况，不能泛泛而谈
+- benefits 必须写该竞赛独有的具体收益，不要复用固定话术
 - risks 至少 2 条，最多 4 条
 - match_score 综合考虑用户条件与比赛要求的匹配度
 - 如果用户信息不足（如没填技能），在对应建议中标注"建议补充XX信息"

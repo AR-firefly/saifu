@@ -69,12 +69,12 @@ COMPETITION_CATEGORIES = {
 # 2. 六大好处模板
 # ═══════════════════════════════════════════════════════════
 BENEFIT_TEMPLATES = {
-    "实践能力": "把课堂知识变成真本事，赛中遇到的问题逼你自学解决——这是企业最看重的「学习能力」",
-    "综测保研": "高层次竞赛（如互联网+国奖）可直接获保研名额。保外校面试核心考察科研和比赛经历",
-    "考研复试": "科研和比赛经历在复试中权重极高——协和医院331分考生凭SCI逆袭390分对手",
-    "求职简历": "比赛经历是仅次于实习的高含金量简历内容，既能证明硬实力又能证明软实力",
-    "企业直通": "很多企业赛的终极大奖是预录用offer或直通终面卡——不用投简历直接进终面",
-    "跨专业跳板": "想转行？用比赛证明你有跨界能力——比「我感兴趣」有说服力100倍",
+    "实践能力": "把课堂知识转成可展示的项目、论文、作品或答辩经历",
+    "综测保研": "高认可度竞赛通常可作为综测、推免或复试材料，具体加分以本校规则为准",
+    "考研复试": "竞赛项目能为复试面试提供可追问的项目经历和能力证据",
+    "求职简历": "比赛经历可补充项目经历，证明学习能力、协作能力和交付能力",
+    "企业直通": "部分企业赛可能提供实习、面试或雇主接触机会，具体权益以赛方规则为准",
+    "跨专业跳板": "跨专业参赛能用作品和过程证明迁移学习能力",
 }
 
 # ═══════════════════════════════════════════════════════════
@@ -255,20 +255,77 @@ def classify_competition(name: str) -> str:
     return "🏫 学校/教育部类"
 
 
+def _compact_text(text: str, limit: int = 56) -> str:
+    """压缩知识库长文本，避免 benefits 变成大段摘要。"""
+    clean = _re.sub(r"\s+", "", str(text or "")).strip()
+    if len(clean) <= limit:
+        return clean
+    return clean[:limit].rstrip("，。、；;：:") + "…"
+
+
+def _specific_benefit_text(name: str, facts: dict | None) -> str:
+    """按竞赛名称/知识库字段生成更有区分度的参加收益。"""
+    facts = facts or {}
+    name_key = " ".join([
+        str(name or ""),
+        str(facts.get("name", "")),
+        str(facts.get("full_name", "")),
+        str(facts.get("alt_name", "")),
+    ]).lower()
+    haystack = " ".join([
+        str(name or ""),
+        str(facts.get("name", "")),
+        str(facts.get("full_name", "")),
+        str(facts.get("alt_name", "")),
+        str(facts.get("work_type", "")),
+        str(facts.get("format", "")),
+        str(facts.get("requirements", "")),
+    ]).lower()
+
+    name_priority_rules = [
+        (["创新", "创业", "互联网+", "挑战杯", "大创", "三创"], "🚀 项目转化：适合把课程、科研或创业想法包装成申报书、路演和可展示成果"),
+        (["蓝桥", "程序设计", "acm", "icpc"], "💻 技术作品：能把算法、开发或AI能力落到代码和系统交付上，适合补强项目履历"),
+        (["信息安全", "网络安全", "ctf"], "🔐 安全实战：适合沉淀攻防、漏洞分析或安全作品经历，比单纯刷题更能展示能力"),
+    ]
+    for keywords, text in name_priority_rules:
+        if any(kw.lower() in name_key for kw in keywords):
+            return text
+
+    keyword_rules = [
+        (["信息安全", "网络安全", "ctf"], "🔐 安全实战：适合沉淀攻防、漏洞分析或安全作品经历，比单纯刷题更能展示能力"),
+        (["数学建模", "数模", "统计建模"], "📊 建模写作：集中训练建模、数据处理和论文表达，成果可转成科研或量化项目素材"),
+        (["程序设计", "蓝桥", "acm", "icpc", "软件", "服务外包", "计算机", "人工智能", "大数据", "物联网"], "💻 技术作品：能把算法、开发或AI能力落到代码和系统交付上，适合补强项目履历"),
+        (["电子", "机械", "智能车", "机器人", "力学", "结构", "化工", "交通", "工程"], "🛠 工程实践：训练方案设计、调试验证和实物/系统交付能力，过程材料很适合复盘展示"),
+        (["创新", "创业", "互联网+", "挑战杯", "大创", "三创"], "🚀 项目转化：适合把课程、科研或创业想法包装成申报书、路演和可展示成果"),
+        (["英语", "外语", "演讲", "翻译", "写作"], "🗣 表达能力：能沉淀演讲、写作或跨文化沟通证明，对面试和简历叙事有帮助"),
+        (["商", "营销", "品牌", "金融", "会计", "电商", "欧莱雅", "宝洁", "联合利华", "brandstorm"], "📈 商业分析：训练调研、用户洞察、方案设计和路演表达，适合补充商业项目案例"),
+        (["医学", "生命", "生物", "药", "健康"], "🔬 科研入门：适合积累文献阅读、实验或数据分析经验，形成更规范的学术表达材料"),
+        (["艺术", "设计", "广告", "动漫", "创意"], "🎨 作品集：能沉淀可展示作品和创作过程，适合丰富作品集与面试讲述素材"),
+    ]
+    for keywords, text in keyword_rules:
+        if any(kw.lower() in haystack for kw in keywords):
+            return text
+
+    work_type = _compact_text(facts.get("work_type", ""))
+    if work_type:
+        return f"📌 赛事产出：围绕{work_type}，更容易形成可复盘的作品、材料或答辩经验"
+    return "📌 能力沉淀：适合把兴趣和课程能力转成一次完整项目经历，便于后续简历和面试复盘"
+
+
 def get_benefit_text(name: str, benefits_text: str = "") -> str:
-    """根据竞赛类型生成好处说明。"""
+    """根据竞赛类型和知识库信息生成差异化好处说明。"""
     cat = classify_competition(name)
+    facts = find_fact_match(name) or {}
     parts = []
 
-    if "企业类" in cat:
-        parts.append("💼 求职直通：" + BENEFIT_TEMPLATES["企业直通"])
-    else:
-        parts.append("🎓 综测保研：" + BENEFIT_TEMPLATES["综测保研"][:50] +
-                     "。" + BENEFIT_TEMPLATES["考研复试"][:40])
-    parts.append("📋 专业技能：" + BENEFIT_TEMPLATES["实践能力"])
-
     if benefits_text:
-        parts.append(benefits_text)
+        parts.append(str(benefits_text).strip())
+
+    if "企业类" in cat:
+        parts.append("💼 求职价值：" + BENEFIT_TEMPLATES["企业直通"])
+    else:
+        parts.append("🎓 综测/升学：" + BENEFIT_TEMPLATES["综测保研"])
+    parts.append(_specific_benefit_text(name, facts))
     return "\n│ ".join(parts)
 
 
