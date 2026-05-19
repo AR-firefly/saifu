@@ -4,16 +4,20 @@
 """
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel
 from typing import Optional
 import os
 import asyncio
 import uuid
+import time
+import hmac
+import hashlib
+import secrets
 from datetime import datetime
 
 from match.engine import match_competitions, generate_personal_summary
-from config import LLM_API_KEY, SAIFU_ENABLED, ADMIN_HASH
+from config import LLM_API_KEY, SAIFU_ENABLED, ADMIN_HASH, ADMIN_SESSION_SECRET
 from services.knowledge_base import COMPETITION_FACTS
 from services.research import run_research
 from services.ai_client import ServerAPIExhausted
@@ -33,18 +37,119 @@ app.add_middleware(
 
 # ── 维护模式守卫 ──
 async def _require_public_or_admin(request: Request):
-    """如果 SAIFU_ENABLED=false，仅允许带有效 x-saifu-admin 头的请求通过。"""
+    """如果 SAIFU_ENABLED=false，仅允许带有效管理员 token 的请求通过。"""
     if SAIFU_ENABLED:
         return
-    admin_header = request.headers.get("x-saifu-admin", "")
-    if admin_header != ADMIN_HASH:
+    if not _is_admin_request(request):
         raise HTTPException(status_code=503, detail="网站维护中，仅管理员可访问")
 
 # ── 任务存储（内存中）──
 tasks: dict = {}  # task_id -> {"status": "queued"|"processing"|"done"|"error", "result": ..., "created_at": ..., "queue_position": N, "error": ...}
+free_usage_by_client: dict = {}
+admin_login_attempts: dict = {}
 
 # ── 并发控制（最多同时处理 5 个匹配/调研任务）──
 match_semaphore = asyncio.Semaphore(5)
+
+ADMIN_TOKEN_TTL_SECONDS = int(os.environ.get("ADMIN_TOKEN_TTL_SECONDS", "86400"))
+ADMIN_COOKIE_NAME = "saifu_admin_token"
+FREE_LIMIT_PER_CLIENT = int(os.environ.get("SAIFU_FREE_LIMIT_PER_CLIENT", "3"))
+ADMIN_LOGIN_MAX_ATTEMPTS = int(os.environ.get("ADMIN_LOGIN_MAX_ATTEMPTS", "5"))
+ADMIN_LOGIN_WINDOW_SECONDS = int(os.environ.get("ADMIN_LOGIN_WINDOW_SECONDS", "600"))
+
+
+def _make_admin_token() -> tuple[str, int]:
+    """生成短期管理员 token，避免把固定管理员 hash 暴露给前端。"""
+    expires_at = int(time.time()) + ADMIN_TOKEN_TTL_SECONDS
+    payload = f"{expires_at}.{secrets.token_urlsafe(18)}"
+    sig = hmac.new(
+        ADMIN_SESSION_SECRET.encode("utf-8"),
+        payload.encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+    return f"{payload}.{sig}", expires_at
+
+
+def _verify_admin_token(token: str | None) -> bool:
+    if not token:
+        return False
+    try:
+        expires_raw, nonce, sig = token.split(".", 2)
+        expires_at = int(expires_raw)
+    except (ValueError, TypeError):
+        return False
+    if expires_at < int(time.time()):
+        return False
+    payload = f"{expires_raw}.{nonce}"
+    expected = hmac.new(
+        ADMIN_SESSION_SECRET.encode("utf-8"),
+        payload.encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+    return hmac.compare_digest(sig, expected)
+
+
+def _admin_token_from_request(request: Request) -> str | None:
+    auth = request.headers.get("authorization", "")
+    if auth.lower().startswith("bearer "):
+        return auth.split(" ", 1)[1].strip()
+    return request.cookies.get(ADMIN_COOKIE_NAME)
+
+
+def _is_admin_request(request: Request) -> bool:
+    return _verify_admin_token(_admin_token_from_request(request))
+
+
+def _client_usage_key(request: Request) -> str:
+    forwarded_for = request.headers.get("x-forwarded-for", "")
+    if forwarded_for:
+        return forwarded_for.split(",", 1)[0].strip()
+    return request.client.host if request.client else "unknown"
+
+
+def _has_user_llm_key(payload: dict | None) -> bool:
+    return bool((payload or {}).get("user_api_key"))
+
+
+def _require_server_key_quota(request: Request, payload: dict | None):
+    """限制未登录、未自带 Key 的请求，避免绕过前端直接消耗服务器预算。"""
+    if _is_admin_request(request) or _has_user_llm_key(payload):
+        return
+    key = _client_usage_key(request)
+    used = free_usage_by_client.get(key, 0)
+    if used >= FREE_LIMIT_PER_CLIENT:
+        raise HTTPException(
+            status_code=429,
+            detail="免费次数已用完，请在页面右上角设置自己的 API Key 后继续使用",
+        )
+    free_usage_by_client[key] = used + 1
+
+
+def _check_admin_login_limit(request: Request):
+    key = _client_usage_key(request)
+    now = int(time.time())
+    record = admin_login_attempts.get(key, {"count": 0, "reset_at": now + ADMIN_LOGIN_WINDOW_SECONDS})
+    if record["reset_at"] <= now:
+        record = {"count": 0, "reset_at": now + ADMIN_LOGIN_WINDOW_SECONDS}
+    if record["count"] >= ADMIN_LOGIN_MAX_ATTEMPTS:
+        retry_after = max(record["reset_at"] - now, 1)
+        raise HTTPException(status_code=429, detail=f"管理员登录尝试过多，请 {retry_after} 秒后再试")
+    admin_login_attempts[key] = record
+
+
+def _record_admin_login_failure(request: Request):
+    key = _client_usage_key(request)
+    now = int(time.time())
+    record = admin_login_attempts.get(key, {"count": 0, "reset_at": now + ADMIN_LOGIN_WINDOW_SECONDS})
+    if record["reset_at"] <= now:
+        record = {"count": 0, "reset_at": now + ADMIN_LOGIN_WINDOW_SECONDS}
+    record["count"] += 1
+    admin_login_attempts[key] = record
+
+
+def _clear_admin_login_failures(request: Request):
+    admin_login_attempts.pop(_client_usage_key(request), None)
+
 
 def _get_queue_position(task_id: str) -> int:
     """计算某任务前面还有几个排队的。"""
@@ -121,6 +226,11 @@ class TargetResearchInput(BaseModel):
     user_api_model: Optional[str] = ""
 
 
+class AdminLoginInput(BaseModel):
+    """管理员登录请求体。密码只在 HTTPS 请求中传输，不再写进前端代码。"""
+    password: str = ""
+
+
 @app.get("/api/health")
 async def health():
     """健康检查端点。"""
@@ -139,15 +249,55 @@ async def budget_status():
     return get_budget_status()
 
 
+@app.post("/api/admin/login")
+async def admin_login(body: AdminLoginInput, request: Request):
+    """管理员登录：校验密码后签发短期 token。"""
+    _check_admin_login_limit(request)
+    password_hash = hashlib.sha256((body.password or "").encode("utf-8")).hexdigest()
+    if not hmac.compare_digest(password_hash, ADMIN_HASH):
+        _record_admin_login_failure(request)
+        raise HTTPException(status_code=403, detail="管理员密码错误")
+    _clear_admin_login_failures(request)
+
+    token, expires_at = _make_admin_token()
+    resp = JSONResponse({
+        "success": True,
+        "token": token,
+        "expires_at": expires_at,
+    })
+    resp.set_cookie(
+        key=ADMIN_COOKIE_NAME,
+        value=token,
+        max_age=ADMIN_TOKEN_TTL_SECONDS,
+        httponly=True,
+        secure=True,
+        samesite="none",
+    )
+    return resp
+
+
+@app.post("/api/admin/logout")
+async def admin_logout():
+    """清除管理员 cookie。前端也会清掉 localStorage token。"""
+    resp = JSONResponse({"success": True})
+    resp.delete_cookie(key=ADMIN_COOKIE_NAME)
+    return resp
+
+
+@app.get("/api/admin/session")
+async def admin_session(request: Request):
+    """检查当前管理员 token 是否有效。"""
+    return {"success": True, "admin": _is_admin_request(request)}
+
+
 @app.get("/api/admin/analytics")
 async def admin_analytics(request: Request):
     """管理员专用：查看完整使用分析数据。
 
-    需要在请求头携带 x-saifu-admin 密钥。
+    需要携带管理员登录后签发的 bearer token 或 cookie。
     返回：总调用次数/费用、按类型/角色/天分类统计、最近调用记录。
     """
-    admin_header = request.headers.get("x-saifu-admin", "")
-    if admin_header != ADMIN_HASH:
+    if not _is_admin_request(request):
         raise HTTPException(status_code=403, detail="仅管理员可访问")
     return get_analytics()
 
@@ -201,6 +351,9 @@ async def start_match(profile: ProfileInput, request: Request):
     前端用 task_id 轮询 GET /api/match/{task_id} 获取结果。
     """
     await _require_public_or_admin(request)
+    profile_dict = profile.model_dump()
+    _require_server_key_quota(request, profile_dict)
+
     task_id = str(uuid.uuid4())[:8]
     now = datetime.now().isoformat()
     tasks[task_id] = {
@@ -210,11 +363,8 @@ async def start_match(profile: ProfileInput, request: Request):
         "error": None,
     }
 
-    profile_dict = profile.model_dump()
-
     # 判断是否管理员 & 设置调用上下文（自动传递到后台任务）
-    admin_header = request.headers.get("x-saifu-admin", "")
-    is_admin = (admin_header == ADMIN_HASH)
+    is_admin = _is_admin_request(request)
     call_ctx_admin.set(is_admin)
     call_ctx_type.set("match")
 
@@ -343,19 +493,19 @@ async def start_import_research(body: ImportResearchInput, request: Request):
     前端用 task_id 轮询 GET /api/import-and-research/{task_id} 获取调研结果。
     """
     await _require_public_or_admin(request)
+    user_data = body.user_data
+    _require_server_key_quota(request, user_data)
+
     task_id = "research_" + str(uuid.uuid4())[:8]
     tasks[task_id] = {
-        "status": "processing",
+        "status": "queued",
         "created_at": datetime.now().isoformat(),
         "result": None,
         "error": None,
     }
 
-    user_data = body.user_data
-
     # 设置调用上下文
-    admin_header = request.headers.get("x-saifu-admin", "")
-    is_admin = (admin_header == ADMIN_HASH)
+    is_admin = _is_admin_request(request)
     call_ctx_admin.set(is_admin)
     call_ctx_type.set("import_research")
 
@@ -385,6 +535,7 @@ async def get_research_result(task_id: str):
         "success": True,
         "task_id": task_id,
         "status": task["status"],
+        "queue_position": _get_queue_position(task_id) if task.get("status") == "queued" else 0,
         "result": task["result"],
         "error": task["error"],
     }
@@ -426,8 +577,10 @@ async def _run_import_research(task_id: str, user_data: dict, is_admin: bool = F
         with open(user_path, "w", encoding="utf-8") as f:
             json.dump(user_data, f, ensure_ascii=False, indent=2)
 
-        # 2. 调用 AI 调研（在线程池中运行同步函数）
-        research_result = await asyncio.to_thread(run_research, user_data, api_key=user_llm)
+        # 2. 排队获取并发槽位，然后调用 AI 调研
+        async with match_semaphore:
+            tasks[task_id]["status"] = "processing"
+            research_result = await asyncio.to_thread(run_research, user_data, api_key=user_llm)
 
         # 3. 保存调研结果到本地 JSON
         research_filename = f"{safe_name}_{today_str}_research.json"
@@ -464,19 +617,19 @@ async def start_target_research(body: TargetResearchInput, request: Request):
     用户知道比赛名称，填写简化画像后，AI 查找该比赛详情并生成个性化备赛规划。
     """
     await _require_public_or_admin(request)
+    profile_dict = body.model_dump()
+    _require_server_key_quota(request, profile_dict)
+
     task_id = "target_" + str(uuid.uuid4())[:8]
     tasks[task_id] = {
-        "status": "processing",
+        "status": "queued",
         "created_at": datetime.now().isoformat(),
         "result": None,
         "error": None,
     }
 
-    profile_dict = body.model_dump()
-
     # 设置调用上下文
-    admin_header = request.headers.get("x-saifu-admin", "")
-    is_admin = (admin_header == ADMIN_HASH)
+    is_admin = _is_admin_request(request)
     call_ctx_admin.set(is_admin)
     call_ctx_type.set("target_research")
 
@@ -501,6 +654,7 @@ async def get_target_research_result(task_id: str):
         "success": True,
         "task_id": task_id,
         "status": task["status"],
+        "queue_position": _get_queue_position(task_id) if task.get("status") == "queued" else 0,
         "result": task["result"],
         "error": task["error"],
     }
@@ -529,7 +683,9 @@ async def _run_target_research(task_id: str, profile_dict: dict, is_admin: bool 
     call_ctx_type.set("target_research")
 
     try:
-        result = await asyncio.to_thread(run_targeted_research, profile_dict, api_key=user_llm)
+        async with match_semaphore:
+            tasks[task_id]["status"] = "processing"
+            result = await asyncio.to_thread(run_targeted_research, profile_dict, api_key=user_llm)
         tasks[task_id]["status"] = "done"
         tasks[task_id]["result"] = {
             "success": True,

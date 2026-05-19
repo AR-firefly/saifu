@@ -5,6 +5,7 @@ v3: DuckDuckGo + Bing 双引擎，确保中国竞赛信息覆盖。
 import time
 import logging
 import httpx
+from urllib.parse import quote_plus
 from config import MAX_SEARCH_RESULTS_PER_QUERY, SLEEP_BETWEEN_QUERIES
 
 logger = logging.getLogger(__name__)
@@ -303,7 +304,7 @@ def _search_bing(queries: list[str]) -> list[dict]:
     # 只搜最重要的 8 条查询，避免被限速
     for query in queries[:8]:
         try:
-            url = f"https://www.bing.com/search?q={httpx.Quote(query)}&setlang=zh-cn&cc=cn"
+            url = f"https://www.bing.com/search?q={quote_plus(query)}&setlang=zh-cn&cc=cn"
             resp = httpx.get(url, headers=headers, timeout=10.0, follow_redirects=True)
 
             if resp.status_code != 200:

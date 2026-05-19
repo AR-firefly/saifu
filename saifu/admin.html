@@ -131,22 +131,62 @@
 
 <script>
 // API 地址：与 app.js 保持一致
-const API_BASE = window.location.hostname === 'localhost'
+const IS_LOCAL_PREVIEW = ['localhost', '127.0.0.1', '::1'].includes(window.location.hostname);
+const API_BASE = IS_LOCAL_PREVIEW
   ? 'http://localhost:8000'
   : 'https://saifu-backend-pk86.onrender.com';
 const API = API_BASE + '/api/admin/analytics';
-const PWD = 'xiaolei0207'; // 管理员密码，会做 SHA256 后放 header
+const LOGIN_API = API_BASE + '/api/admin/login';
+const TOKEN_KEY = 'saifu_admin_token';
 
-async function sha256(msg) {
-  const buf = new TextEncoder().encode(msg);
-  const hash = await crypto.subtle.digest('SHA-256', buf);
-  return Array.from(new Uint8Array(hash)).map(b => b.toString(16).padStart(2,'0')).join('');
+function getAdminToken() {
+  try { return localStorage.getItem(TOKEN_KEY) || ''; } catch (e) { return ''; }
+}
+
+function setAdminToken(token) {
+  try { localStorage.setItem(TOKEN_KEY, token); } catch (e) {}
+}
+
+function clearAdminToken() {
+  try { localStorage.removeItem(TOKEN_KEY); } catch (e) {}
+}
+
+function showAuthStatus(text, meta) {
+  document.getElementById('statusBar').innerHTML =
+    '<div class="dot dead"></div><div><div class="status-text">' + text +
+    '</div><div class="status-meta">' + (meta || '') + '</div></div>';
+}
+
+async function ensureAdminLogin(force) {
+  if (!force && getAdminToken()) return true;
+  const password = window.prompt('请输入管理员密码');
+  if (!password) {
+    showAuthStatus('未登录', '需要管理员密码才能查看数据看板');
+    return false;
+  }
+  const resp = await fetch(LOGIN_API, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ password }),
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok || !data.token) {
+    clearAdminToken();
+    showAuthStatus('鉴权失败', 'HTTP ' + resp.status + ' — 密码是否正确？');
+    return false;
+  }
+  setAdminToken(data.token);
+  return true;
 }
 
 async function loadData() {
-  const hash = await sha256(PWD);
+  if (!(await ensureAdminLogin(false))) return;
   try {
-    const resp = await fetch(API, { headers: { 'x-saifu-admin': hash } });
+    const resp = await fetch(API, { headers: { 'Authorization': 'Bearer ' + getAdminToken() } });
+    if (resp.status === 401 || resp.status === 403) {
+      clearAdminToken();
+      if (await ensureAdminLogin(true)) return loadData();
+    }
     if (!resp.ok) {
       document.getElementById('statusBar').innerHTML = '<div class="dot dead"></div><div><div class="status-text">鉴权失败</div><div class="status-meta">HTTP ' + resp.status + ' — 密码是否正确？</div></div>';
       return;

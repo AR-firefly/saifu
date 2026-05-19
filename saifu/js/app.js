@@ -6,18 +6,17 @@
 // ═══════════════════════════════════════
 // 配置 — 部署时改这里
 // ═══════════════════════════════════════
-const API_BASE_URL = window.location.hostname === 'localhost'
+const IS_LOCAL_PREVIEW = ['localhost', '127.0.0.1', '::1'].includes(window.location.hostname);
+const API_BASE_URL = IS_LOCAL_PREVIEW
   ? 'http://localhost:8000'
   : 'https://saifu-backend-pk86.onrender.com';
-
-// 管理员维护模式 bypass 令牌（SHA256(xiaolei0207)，与服务端一致）
-const ADMIN_HASH = 'fea2b9dcfc927a0c9d6fad5781f64b60754dce0ea76bbeca9eac202c553b049f';
 
 /** 带管理员 bypass 头 + 超时的 fetch 封装 */
 function apiFetch(url, options = {}) {
   const opts = { ...options };
-  if (isAdmin()) {
-    opts.headers = { ...(opts.headers || {}), 'x-saifu-admin': ADMIN_HASH };
+  const adminToken = getAdminToken();
+  if (adminToken) {
+    opts.headers = { ...(opts.headers || {}), 'Authorization': 'Bearer ' + adminToken };
   }
   if (opts.body && typeof opts.body === 'string') {
     opts.headers = { ...(opts.headers || {}), 'Content-Type': 'application/json' };
@@ -29,6 +28,17 @@ function apiFetch(url, options = {}) {
   return fetch(url, opts).finally(() => clearTimeout(timeout));
 }
 
+async function apiErrorFromResponse(resp, fallback) {
+  let message = `${fallback}: ${resp.status}`;
+  try {
+    const data = await resp.clone().json();
+    if (data && (data.detail || data.error)) {
+      message = data.detail || data.error;
+    }
+  } catch (e) {}
+  return new Error(message);
+}
+
 const MATCH_TIMEOUT = 300000; // 300 秒超时（搜索+多轮AI调用需要时间）
 
 // ═══════════════════════════════════════
@@ -37,7 +47,8 @@ const MATCH_TIMEOUT = 300000; // 300 秒超时（搜索+多轮AI调用需要时�
 const FREE_LIMIT = 3;
 const STORAGE_KEY_USAGE = 'saifu_usage_count';
 const STORAGE_KEY_LLM_CONFIG = 'saifu_llm_config'; // 用户完整 LLM 配置（JSON）
-const STORAGE_KEY_ADMIN = 'saifu_is_admin';
+const STORAGE_KEY_ADMIN = 'saifu_admin_token';
+const LEGACY_STORAGE_KEY_ADMIN = 'saifu_is_admin';
 
 // ── 平台预设 ──
 const LLM_PROVIDERS = {
@@ -53,21 +64,41 @@ const LLM_PROVIDERS = {
   const input = params.get('admin');
   if (!input) return;
   if (input === 'off') {
-    localStorage.removeItem(STORAGE_KEY_ADMIN);
+    clearAdminSession();
     window.location.replace(window.location.pathname);
     return;
   }
-  const buf = new TextEncoder().encode(input);
-  const raw = await crypto.subtle.digest('SHA-256', buf);
-  const hex = Array.from(new Uint8Array(raw)).map(b => b.toString(16).padStart(2, '0')).join('');
-  if (hex === 'fea2b9dcfc927a0c9d6fad5781f64b60754dce0ea76bbeca9eac202c553b049f') {
-    localStorage.setItem(STORAGE_KEY_ADMIN, '1');
+  try {
+    const resp = await fetch(API_BASE_URL + '/api/admin/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password: input }),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (resp.ok && data.token) {
+      localStorage.setItem(STORAGE_KEY_ADMIN, data.token);
+      localStorage.removeItem(LEGACY_STORAGE_KEY_ADMIN);
+    }
+  } catch (e) {
+    // 登录失败时只清理 URL，避免把密码留在地址栏。
+  } finally {
     window.location.replace(window.location.pathname);
   }
 })();
 
+function getAdminToken() {
+  try { return localStorage.getItem(STORAGE_KEY_ADMIN) || ''; } catch (e) { return ''; }
+}
+
+function clearAdminSession() {
+  try {
+    localStorage.removeItem(STORAGE_KEY_ADMIN);
+    localStorage.removeItem(LEGACY_STORAGE_KEY_ADMIN);
+  } catch (e) {}
+}
+
 function isAdmin() {
-  try { return localStorage.getItem(STORAGE_KEY_ADMIN) === '1'; } catch (e) { return false; }
+  return !!getAdminToken();
 }
 
 // 页面加载时显示管理员标识 + 维护模式检测
@@ -1045,7 +1076,7 @@ async function startTargetResearch() {
       body: JSON.stringify(profile),
     });
 
-    if (!submitResp.ok) throw new Error('提交失败: ' + submitResp.status);
+    if (!submitResp.ok) throw await apiErrorFromResponse(submitResp, '提交失败');
 
     const submitData = await submitResp.json();
     if (!submitData.success || !submitData.task_id) {
@@ -1082,6 +1113,9 @@ async function startTargetResearch() {
         if (pollData.status === 'error') {
           throw new Error(pollData.error || '服务出错');
         }
+
+        // 更新排队状态
+        updateQueueStatus(pollData);
       } catch (pollErr) {
         if (pollErr.message && !pollErr.message.includes('Failed to fetch')) {
           throw pollErr;
@@ -1092,16 +1126,28 @@ async function startTargetResearch() {
     throw new Error('调研超时，请稍后重试。');
 
   } catch (error) {
-    if (error.message && (error.message.includes('Failed to fetch') || error.message.includes('NetworkError'))) {
+    const msg = error.message || '';
+    if (msg.includes('Failed to fetch') || msg.includes('NetworkError')) {
       showError('无法连接到服务器。请检查后端是否已部署并运行。');
+    } else if (msg.includes('免费次数已用完')) {
+      showApiKeyModal(null, false);
+    } else if (msg.includes('[BANKRUPT]')) {
+      showApiKeyModal(null, true);
     } else {
-      showError(error.message || '未知错误');
+      showError(msg || '未知错误');
     }
   } finally {
     document.getElementById('loadingArea').style.display = 'none';
-    // 恢复加载标题
+    // 恢复加载标题和排队状态
     const h3 = document.querySelector('#loadingArea .loading-card h3');
-    if (h3) h3.textContent = 'AI 正在搜索和匹配竞赛...';
+    if (h3) {
+      h3.textContent = 'AI 正在搜索和匹配竞赛...';
+      if (h3.dataset.originalText) delete h3.dataset.originalText;
+    }
+    const queueEl = document.getElementById('queueStatus');
+    if (queueEl) queueEl.style.display = 'none';
+    const stepsEl = document.querySelector('#loadingArea .loading-steps');
+    if (stepsEl) stepsEl.style.display = '';
     btn.disabled = false;
     btn.textContent = '🔍 查看比赛详情与规划';
   }
@@ -1150,9 +1196,7 @@ async function startMatch() {
       body: JSON.stringify(profile),
     });
 
-    if (!submitResp.ok) {
-      throw new Error(`提交失败: ${submitResp.status}`);
-    }
+    if (!submitResp.ok) throw await apiErrorFromResponse(submitResp, '提交失败');
 
     const submitData = await submitResp.json();
     if (!submitData.success || !submitData.task_id) {
@@ -1190,6 +1234,9 @@ async function startMatch() {
           throw new Error(pollData.error || '匹配服务出错');
         }
 
+        // 更新排队状态 (queue_position 由后端 /api/match/{task_id} 返回)
+        updateQueueStatus(pollData);
+
         // status === 'processing' → 继续轮询
         updateLoadingProgress(pollCount);
 
@@ -1210,6 +1257,8 @@ async function startMatch() {
       showError('匹配超时（超过 ' + MATCH_TIMEOUT/1000 + ' 秒）。请检查网络后重试。');
     } else if (msg.includes('Failed to fetch') || msg.includes('NetworkError')) {
       showError('无法连接到服务器。请检查后端是否已部署并运行。');
+    } else if (msg.includes('免费次数已用完')) {
+      showApiKeyModal(null, false);
     } else if (msg.includes('[BANKRUPT]')) {
       // 服务器破产 → 弹窗让用户输自己的 Key
       showApiKeyModal(null, true);
@@ -1218,6 +1267,13 @@ async function startMatch() {
     }
   } finally {
     document.getElementById('loadingArea').style.display = 'none';
+    // 恢复排队状态
+    const queueEl = document.getElementById('queueStatus');
+    if (queueEl) queueEl.style.display = 'none';
+    const stepsEl = document.querySelector('#loadingArea .loading-steps');
+    if (stepsEl) stepsEl.style.display = '';
+    const h3 = document.querySelector('#loadingArea .loading-card h3');
+    if (h3 && h3.dataset.originalText) delete h3.dataset.originalText;
     document.getElementById('btnMatch').disabled = false;
     document.getElementById('btnMatch').textContent = '🔍 开始智能匹配';
   }
@@ -1238,6 +1294,41 @@ function updateLoadingProgress(pollCount) {
   if (pollCount > 40 && stage4 && !stage4.classList.contains('active')) {
     stage4.classList.add('active');
   }
+}
+
+// ═══════════════════════════════════════
+// 排队状态展示
+// ═══════════════════════════════════════
+function updateQueueStatus(pollData) {
+  const queueEl = document.getElementById('queueStatus');
+  const queueCountEl = document.getElementById('queueCount');
+  const stepsEl = document.querySelector('#loadingArea .loading-steps');
+  const timeEl = document.querySelector('#loadingArea .loading-time');
+  const h3 = document.querySelector('#loadingArea .loading-card h3');
+
+  const position = pollData.queue_position || 0;
+
+  if (position > 0) {
+    // 进入排队模式：保存原始标题文本，替换为排队提示
+    if (h3 && !h3.dataset.originalText) {
+      h3.dataset.originalText = h3.textContent;
+    }
+    if (queueEl) queueEl.style.display = 'block';
+    if (stepsEl) stepsEl.style.display = 'none';
+    if (queueCountEl) queueCountEl.textContent = `前面还有 ${position} 人`;
+    if (h3) h3.textContent = '排队中，请稍候...';
+    if (timeEl) timeEl.textContent = `⏳ 当前排在第 ${position + 1} 位，系统正在按顺序处理`;
+  } else if (pollData.status === 'processing' || pollData.status === 'done') {
+    // 退出排队模式：恢复原始标题和步骤展示
+    if (h3 && h3.dataset.originalText) {
+      h3.textContent = h3.dataset.originalText;
+      delete h3.dataset.originalText;
+    }
+    if (queueEl) queueEl.style.display = 'none';
+    if (stepsEl) stepsEl.style.display = '';
+    if (timeEl) timeEl.textContent = '⏳ 预计需要 30-60 秒，请耐心等待';
+  }
+  // status === 'queued' 但 position === 0: 即将开始处理，不改变 UI
 }
 
 // ═══════════════════════════════════════
@@ -1349,13 +1440,19 @@ function renderResults(data) {
   if (data.resources && data.resources.length > 0) {
     document.getElementById('resourceSection').style.display = 'block';
     const resourceList = document.getElementById('resourceList');
-    resourceList.innerHTML = data.resources.map(r => `
-      <div class="resource-item">
-        <span class="res-name">${escHtml(r.name || '未知')}</span>
-        <a class="res-link" href="${escHtml(r.url || '#')}" target="_blank">${escHtml((r.url || '').substring(0, 60))}</a>
-        <span style="font-size:12px;color:#999">${escHtml(r.notes || '')}</span>
-      </div>
-    `).join('');
+    resourceList.innerHTML = data.resources.map(r => {
+      const safeUrl = safeHttpUrl(r.url || '');
+      const urlText = (r.url || '').substring(0, 60);
+      return `
+        <div class="resource-item">
+          <span class="res-name">${escHtml(r.name || '未知')}</span>
+          ${safeUrl
+            ? `<a class="res-link" href="${escHtml(safeUrl)}" target="_blank" rel="noopener noreferrer">${escHtml(urlText)}</a>`
+            : `<span class="res-link">${escHtml(urlText || '链接待确认')}</span>`}
+          <span style="font-size:12px;color:#999">${escHtml(r.notes || '')}</span>
+        </div>
+      `;
+    }).join('');
   } else {
     document.getElementById('resourceSection').style.display = 'none';
   }
@@ -1491,6 +1588,7 @@ function buildCard(comp, index) {
   const cardId = 'card-' + Date.now().toString(36) + '-' + index;
   const deadline = comp.registration_deadline || '待定';
   const deadlineShort = deadline.length > 7 ? deadline.substring(0, 7) : deadline;
+  const officialUrl = safeHttpUrl(comp.official_url || '');
 
   return `
     <div class="comp-card ${topClass} collapsed" id="${cardId}">
@@ -1500,7 +1598,7 @@ function buildCard(comp, index) {
         <div class="card-meta">
           <span class="card-tag tag-cat">${escHtml(cat)}</span>
           ${focusLabels}
-          <span class="card-tag tag-deadline">⏰ ${deadlineShort}截止</span>
+          <span class="card-tag tag-deadline">⏰ ${escHtml(deadlineShort)}截止</span>
           <span class="card-toggle">▼</span>
         </div>
       </div>
@@ -1515,10 +1613,10 @@ function buildCard(comp, index) {
         <p class="label">⭐ 推荐指数</p><p>${stars} · ${wiText}</p>
       </div>
       <div class="card-footer">
-        <span>📌 ${ptText}</span>
-        <span>${feeText}</span>
-        <span>⏰ 截止: ${comp.registration_deadline || '未知'}</span>
-        ${comp.official_url && comp.official_url !== '未知' ? `<span>🔗 <a href="${escHtml(comp.official_url)}" target="_blank" onclick="event.stopPropagation()">官网</a></span>` : ''}
+        <span>📌 ${escHtml(ptText)}</span>
+        <span>${escHtml(feeText)}</span>
+        <span>⏰ 截止: ${escHtml(comp.registration_deadline || '未知')}</span>
+        ${officialUrl ? `<span>🔗 <a href="${escHtml(officialUrl)}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()">官网</a></span>` : ''}
       </div>
     </div>
   `;
@@ -1728,9 +1826,7 @@ async function startResearch() {
       body: JSON.stringify({ user_data: userData }),
     });
 
-    if (!submitResp.ok) {
-      throw new Error('提交失败: ' + submitResp.status);
-    }
+    if (!submitResp.ok) throw await apiErrorFromResponse(submitResp, '提交失败');
 
     const submitData = await submitResp.json();
     if (!submitData.success || !submitData.task_id) {
@@ -1770,6 +1866,9 @@ async function startResearch() {
         if (pollData.status === 'error') {
           throw new Error(pollData.error || '调研服务出错');
         }
+
+        // 更新排队状态
+        updateQueueStatus(pollData);
         // processing → 继续轮询
       } catch (pollErr) {
         if (pollErr.message && !pollErr.message.includes('Failed to fetch')) {
@@ -1784,6 +1883,8 @@ async function startResearch() {
     const msg = error.message || '';
     if (msg.includes('Failed to fetch') || msg.includes('NetworkError')) {
       showError('无法连接到服务器。请检查后端是否已部署并运行。');
+    } else if (msg.includes('免费次数已用完')) {
+      showApiKeyModal(null, false);
     } else if (msg.includes('[BANKRUPT]')) {
       showApiKeyModal(null, true);
     } else {
@@ -1791,6 +1892,11 @@ async function startResearch() {
     }
   } finally {
     document.getElementById('loadingArea').style.display = 'none';
+    // 恢复排队状态
+    const queueEl = document.getElementById('queueStatus');
+    if (queueEl) queueEl.style.display = 'none';
+    const stepsEl = document.querySelector('#loadingArea .loading-steps');
+    if (stepsEl) stepsEl.style.display = '';
     btn.disabled = false;
     btn.textContent = '🔍 开始调研';
   }
@@ -1899,7 +2005,7 @@ function buildResearchCard(comp, index) {
   const reason = comp.reason || '';
   const preparation = comp.preparation || '';
   const focus = comp.focus || '';
-  const officialUrl = comp.official_url || '';
+  const officialUrl = safeHttpUrl(comp.official_url || '');
   const cat = comp.cat || '';           // 类别标签
   const desc = comp.desc || '';         // 竞赛内容
   const benefits = comp.benefits || '';  // 为什么参加
@@ -1956,9 +2062,9 @@ function buildResearchCard(comp, index) {
       </div>
       <div class="card-footer">
         <span>📌 ${escHtml(level)} | ${escHtml(formShort)}</span>
-        <span>${feeText}</span>
+        <span>${escHtml(feeText)}</span>
         <span>⏰ 截止: ${escHtml(deadline)}</span>
-        ${officialUrl && officialUrl !== '待查' ? '<span>🔗 <a href="' + escHtml(officialUrl) + '" target="_blank">官网</a></span>' : ''}
+        ${officialUrl ? '<span>🔗 <a href="' + escHtml(officialUrl) + '" target="_blank" rel="noopener noreferrer">官网</a></span>' : ''}
       </div>
     </div>
   `;
@@ -2134,6 +2240,18 @@ function updateExportHints() {
 function escHtml(str) {
   if (!str) return '';
   const div = document.createElement('div');
-  div.textContent = str;
+  div.textContent = String(str);
   return div.innerHTML;
+}
+
+function safeHttpUrl(url) {
+  const raw = String(url || '').trim();
+  if (!raw || raw === '未知' || raw === '待查' || raw === '#') return '';
+  const normalized = /^www\./i.test(raw) ? 'https://' + raw : raw;
+  try {
+    const parsed = new URL(normalized);
+    return ['http:', 'https:'].includes(parsed.protocol) ? parsed.href : '';
+  } catch (e) {
+    return '';
+  }
 }
