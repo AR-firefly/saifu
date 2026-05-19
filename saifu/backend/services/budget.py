@@ -11,6 +11,8 @@ import threading
 from datetime import datetime, timezone, date
 from contextvars import ContextVar
 
+import httpx
+
 # ── DeepSeek 官方定价（CNY / 1M tokens）──
 # deepseek-chat: 输入 ¥1/M, 输出 ¥2/M
 PRICE_INPUT_PER_1M = 1.0
@@ -24,6 +26,15 @@ DATA_DIR = os.path.join(os.path.dirname(__file__), "..", "data")
 BUDGET_FILE = os.path.join(DATA_DIR, "budget.json")
 USAGE_LOG_FILE = os.path.join(DATA_DIR, "usage_log.jsonl")
 
+# ── Upstash Redis 持久化（线上推荐）──
+UPSTASH_REDIS_REST_URL = os.environ.get("UPSTASH_REDIS_REST_URL", "").strip().rstrip("/")
+UPSTASH_REDIS_REST_TOKEN = os.environ.get("UPSTASH_REDIS_REST_TOKEN", "").strip()
+REDIS_KEY_PREFIX = os.environ.get("SAIFU_REDIS_PREFIX", "saifu").strip() or "saifu"
+REDIS_BUDGET_KEY = f"{REDIS_KEY_PREFIX}:budget"
+REDIS_USAGE_LOG_KEY = f"{REDIS_KEY_PREFIX}:usage_log"
+USAGE_LOG_MAX_ENTRIES = int(os.environ.get("SAIFU_USAGE_LOG_MAX_ENTRIES", "5000"))
+REDIS_TIMEOUT_SECONDS = 5.0
+
 # ── 调用上下文（调用方在发起 LLM 请求前设置）──
 call_ctx_type: ContextVar[str] = ContextVar("call_type", default="unknown")
 call_ctx_admin: ContextVar[bool] = ContextVar("is_admin", default=False)
@@ -32,20 +43,10 @@ _lock = threading.Lock()
 
 
 # ═══════════════════════════════════════════
-# 预算文件读写
+# 存储读写：优先 Upstash Redis，未配置或失败时回退本地文件
 # ═══════════════════════════════════════════
 
-def _load_budget() -> dict:
-    """加载预算文件，不存在则初始化。"""
-    if os.path.exists(BUDGET_FILE):
-        try:
-            with open(BUDGET_FILE, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            if "cap" not in data:
-                data["cap"] = BUDGET_CAP
-            return data
-        except (json.JSONDecodeError, IOError):
-            pass
+def _default_budget() -> dict:
     return {
         "total_cost": 0.0,
         "cap": BUDGET_CAP,
@@ -56,14 +57,130 @@ def _load_budget() -> dict:
     }
 
 
-def _save_budget(data: dict):
-    """保存预算文件（原子写入）。"""
-    data["updated_at"] = datetime.now(timezone.utc).isoformat()
+def _storage_backend() -> str:
+    return "upstash" if UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN else "file"
+
+
+def _redis_enabled() -> bool:
+    return _storage_backend() == "upstash"
+
+
+def _redis_pipeline(commands: list[list]):
+    """执行 Upstash REST pipeline，返回每条命令的 result。"""
+    if not _redis_enabled():
+        raise RuntimeError("Upstash Redis is not configured")
+    resp = httpx.post(
+        f"{UPSTASH_REDIS_REST_URL}/pipeline",
+        headers={
+            "Authorization": f"Bearer {UPSTASH_REDIS_REST_TOKEN}",
+            "Content-Type": "application/json",
+        },
+        json=commands,
+        timeout=REDIS_TIMEOUT_SECONDS,
+    )
+    resp.raise_for_status()
+    payload = resp.json()
+    if not isinstance(payload, list):
+        raise RuntimeError(f"Unexpected Upstash response: {payload}")
+    results = []
+    for item in payload:
+        if "error" in item:
+            raise RuntimeError(item["error"])
+        results.append(item.get("result"))
+    return results
+
+
+def _redis_command(command: list):
+    return _redis_pipeline([command])[0]
+
+
+def _load_budget_from_file() -> dict:
+    if os.path.exists(BUDGET_FILE):
+        try:
+            with open(BUDGET_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if "cap" not in data:
+                data["cap"] = BUDGET_CAP
+            return _normalize_budget(data)
+        except (json.JSONDecodeError, IOError):
+            pass
+    return _default_budget()
+
+
+def _save_budget_to_file(data: dict):
     os.makedirs(os.path.dirname(BUDGET_FILE), exist_ok=True)
     tmp = BUDGET_FILE + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
-    os.replace(tmp, BUDGET_FILE)
+    try:
+        os.replace(tmp, BUDGET_FILE)
+    except PermissionError:
+        # Some restricted Windows sandboxes block replace(), but allow normal writes.
+        with open(BUDGET_FILE, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+
+
+def _append_usage_log_to_file(entry: dict):
+    os.makedirs(DATA_DIR, exist_ok=True)
+    with open(USAGE_LOG_FILE, "a", encoding="utf-8") as f:
+        f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+
+
+def _normalize_budget(data: dict) -> dict:
+    if not isinstance(data, dict):
+        data = {}
+    default = _default_budget()
+    default.update(data)
+    default["total_cost"] = float(default.get("total_cost", 0.0) or 0.0)
+    default["cap"] = float(default.get("cap", BUDGET_CAP) or BUDGET_CAP)
+    default["call_count"] = int(default.get("call_count", 0) or 0)
+    default["currency"] = default.get("currency") or "CNY"
+    return default
+
+
+def _load_budget() -> dict:
+    """加载预算状态，不存在则初始化。"""
+    if _redis_enabled():
+        try:
+            raw = _redis_command(["GET", REDIS_BUDGET_KEY])
+            if raw:
+                return _normalize_budget(json.loads(raw))
+        except Exception:
+            return _load_budget_from_file()
+    return _load_budget_from_file()
+
+
+def _save_budget(data: dict):
+    """保存预算状态。"""
+    data["updated_at"] = datetime.now(timezone.utc).isoformat()
+    if _redis_enabled():
+        try:
+            _redis_command(["SET", REDIS_BUDGET_KEY, json.dumps(data, ensure_ascii=False)])
+            return
+        except Exception:
+            pass
+    _save_budget_to_file(data)
+
+
+def _persist_usage_update(data: dict, entry: dict):
+    """同时保存预算和调用日志。Upstash 失败时回退到本地文件。"""
+    data["updated_at"] = datetime.now(timezone.utc).isoformat()
+    if _redis_enabled():
+        try:
+            _redis_pipeline([
+                ["SET", REDIS_BUDGET_KEY, json.dumps(data, ensure_ascii=False)],
+                ["RPUSH", REDIS_USAGE_LOG_KEY, json.dumps(entry, ensure_ascii=False)],
+                ["LTRIM", REDIS_USAGE_LOG_KEY, -USAGE_LOG_MAX_ENTRIES, -1],
+            ])
+            return
+        except Exception:
+            pass
+    _save_budget_to_file(data)
+    _append_usage_log_to_file(entry)
 
 
 # ═══════════════════════════════════════════
@@ -83,6 +200,7 @@ def get_budget_status() -> dict:
             "call_count": data["call_count"],
             "is_bankrupt": data["total_cost"] >= data["cap"],
             "usage_percent": round(data["total_cost"] / data["cap"] * 100, 2) if data["cap"] > 0 else 0,
+            "storage": _storage_backend(),
         }
 
 
@@ -127,12 +245,7 @@ def record_usage(prompt_tokens: int, completion_tokens: int):
         data = _load_budget()
         data["total_cost"] += cost
         data["call_count"] = data.get("call_count", 0) + 1
-        _save_budget(data)
-
-        # 2. 追加详细日志
-        os.makedirs(DATA_DIR, exist_ok=True)
-        with open(USAGE_LOG_FILE, "a", encoding="utf-8") as f:
-            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        _persist_usage_update(data, entry)
 
     return cost
 
@@ -153,6 +266,18 @@ def get_bankrupt_message() -> str:
 def _read_all_logs() -> list[dict]:
     """读取全部使用日志。"""
     entries = []
+    if _redis_enabled():
+        try:
+            raw_entries = _redis_command(["LRANGE", REDIS_USAGE_LOG_KEY, 0, -1]) or []
+            for raw in raw_entries:
+                try:
+                    entries.append(json.loads(raw))
+                except (TypeError, json.JSONDecodeError):
+                    continue
+            return entries
+        except Exception:
+            entries = []
+
     if not os.path.exists(USAGE_LOG_FILE):
         return entries
     with open(USAGE_LOG_FILE, "r", encoding="utf-8") as f:
