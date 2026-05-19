@@ -131,6 +131,41 @@ function showMaintenanceOverlay() {
   if (navbar) navbar.style.display = 'none';
 }
 
+function scrollToSection(id) {
+  const el = document.getElementById(id);
+  if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function openProfileWorkspace(tab) {
+  if (tab === 'target') {
+    switchTab('form');
+    switchMode('target');
+  } else {
+    switchTab('form');
+    if (tab === 'form') switchMode('discover');
+  }
+  scrollToSection('workspacePanel');
+}
+
+function hideResultsEmpty() {
+  const empty = document.getElementById('resultsEmptyState');
+  if (empty) empty.style.display = 'none';
+}
+
+function updateResultsEmptyState() {
+  const empty = document.getElementById('resultsEmptyState');
+  if (!empty) return;
+  const hasHistory = loadResultHistory().length > 0;
+  const resultVisible = document.getElementById('resultArea')?.style.display !== 'none';
+  const researchVisible = document.getElementById('researchResultArea')?.style.display !== 'none';
+  empty.style.display = (hasHistory || resultVisible || researchVisible) ? 'none' : 'flex';
+}
+
+function openResultsWorkspace() {
+  updateResultsEmptyState();
+  scrollToSection('resultsWorkspace');
+}
+
 function getUsageCount() {
   try { return parseInt(localStorage.getItem(STORAGE_KEY_USAGE) || '0', 10); } catch (e) { return 0; }
 }
@@ -716,8 +751,13 @@ function renderHistoryPanel() {
   const list = document.getElementById('historyList');
   if (!panel || !list) return;
   const history = loadResultHistory();
-  if (history.length === 0) { panel.classList.remove('show'); return; }
+  if (history.length === 0) {
+    panel.classList.remove('show');
+    updateResultsEmptyState();
+    return;
+  }
   panel.classList.add('show');
+  updateResultsEmptyState();
   list.innerHTML = history.map(h => {
     return '<div class="history-item" id="hist-' + h.id + '">' +
       '<div class="history-item-bar" onclick="toggleHistoryItem(\'' + h.id + '\')">' +
@@ -1380,10 +1420,13 @@ function backToForm() {
   document.getElementById('researchResultArea').style.display = 'none';
   document.getElementById('errorArea').style.display = 'none';
   document.getElementById('loadingArea').style.display = 'none';
-  document.getElementById('importArea').style.display = 'none';
+  const importArea = document.getElementById('importArea');
+  if (importArea) importArea.style.display = 'none';
   document.getElementById('formArea').style.display = 'block';
-  document.getElementById('tabFormBtn').classList.add('active');
-  document.getElementById('tabImportBtn').classList.remove('active');
+  const tabFormBtn = document.getElementById('tabFormBtn');
+  const tabImportBtn = document.getElementById('tabImportBtn');
+  if (tabFormBtn) tabFormBtn.classList.add('active');
+  if (tabImportBtn) tabImportBtn.classList.remove('active');
   // 恢复当前模式对应的子表单
   var df = document.getElementById('discoverForm');
   var tf = document.getElementById('targetForm');
@@ -1394,12 +1437,13 @@ function backToForm() {
     if (df) df.classList.remove('form-hidden');
     if (tf) tf.classList.add('form-hidden');
   }
-  document.getElementById('formArea').scrollIntoView({ behavior: 'smooth' });
+  updateResultsEmptyState();
+  scrollToSection('workspacePanel');
 }
 
 function retryMatch() {
   // 根据当前激活的 tab 决定返回到哪里
-  const importActive = document.getElementById('tabImportBtn').classList.contains('active');
+  const importActive = !!document.getElementById('tabImportBtn')?.classList.contains('active');
   if (importActive) {
     backToImport();
   } else {
@@ -1412,6 +1456,7 @@ function retryMatch() {
 // ═══════════════════════════════════════
 function renderResults(data) {
   document.getElementById('resultArea').style.display = 'block';
+  hideResultsEmpty();
 
   // ── 返回修改按钮 ──
   const resultArea = document.getElementById('resultArea');
@@ -1653,16 +1698,16 @@ function switchTab(tab) {
   const loadingArea = document.getElementById('loadingArea');
   const errorArea = document.getElementById('errorArea');
 
-  if (tab === 'form') {
-    formBtn.classList.add('active');
-    importBtn.classList.remove('active');
-    formArea.style.display = 'block';
-    importArea.style.display = 'none';
+  if (tab !== 'import' || !importArea) {
+    if (formBtn) formBtn.classList.add('active');
+    if (importBtn) importBtn.classList.remove('active');
+    if (formArea) formArea.style.display = 'block';
+    if (importArea) importArea.style.display = 'none';
     // 保留匹配结果区的显示状态
   } else {
-    importBtn.classList.add('active');
-    formBtn.classList.remove('active');
-    formArea.style.display = 'none';
+    if (importBtn) importBtn.classList.add('active');
+    if (formBtn) formBtn.classList.remove('active');
+    if (formArea) formArea.style.display = 'none';
     importArea.style.display = 'block';
     // 隐藏匹配相关结果，显示调研结果（如果有）
     if (resultArea) resultArea.style.display = 'none';
@@ -1908,6 +1953,7 @@ async function startResearch() {
 function renderResearchResults(data) {
   const area = document.getElementById('researchResultArea');
   area.style.display = 'block';
+  hideResultsEmpty();
 
   // 返回按钮
   let backBar = area.querySelector('.back-bar');
@@ -2072,11 +2118,16 @@ function buildResearchCard(comp, index) {
 
 /** 从调研结果页返回导入面板 */
 function backToImport() {
+  if (!document.getElementById('importArea')) {
+    openProfileWorkspace('target');
+    return;
+  }
   document.getElementById('researchResultArea').style.display = 'none';
   document.getElementById('errorArea').style.display = 'none';
   document.getElementById('loadingArea').style.display = 'none';
   document.getElementById('importArea').style.display = 'block';
-  document.getElementById('importArea').scrollIntoView({ behavior: 'smooth' });
+  updateResultsEmptyState();
+  scrollToSection('workspacePanel');
   // 确保 tab 在导入状态
   document.getElementById('tabFormBtn').classList.remove('active');
   document.getElementById('tabImportBtn').classList.add('active');

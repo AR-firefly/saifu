@@ -149,20 +149,48 @@ textarea { resize: vertical; min-height: 60px; }
 <!-- 顶部导航栏 -->
 <nav class="navbar">
   <div class="nav-inner">
-    <a href="#" class="nav-brand">🏆 赛赋 SaiFu <span class="admin-badge" id="adminBadge" style="display:none;">👑 管理员</span></a>
-    <span class="nav-tag">智能竞赛匹配 · 覆盖全学科</span>
+    <a href="#home" class="nav-brand" onclick="scrollToSection('home');return false;">
+      <img class="nav-logo" src="logo/ScreenShot_2026-05-20_001410_764.png" alt="赛赋 SaiFu">
+      <span class="admin-badge" id="adminBadge" style="display:none;">👑 管理员</span>
+    </a>
+    <div class="site-nav" aria-label="页面导航">
+      <button class="site-nav-btn" onclick="scrollToSection('home')">首页</button>
+      <button class="site-nav-btn" onclick="openProfileWorkspace('form')">填写画像</button>
+      <button class="site-nav-btn" onclick="openProfileWorkspace('target')">定向调研</button>
+      <button class="site-nav-btn" onclick="openResultsWorkspace()">调研结果</button>
+    </div>
     <button class="btn btn-ghost btn-sm btn-key-settings" onclick="openApiKeySettings()" title="设置自己的 API 密钥">🔑 设置密钥</button>
     <button class="btn btn-primary btn-contact" onclick="showContactModal()">📩 联系我</button>
   </div>
 </nav>
 
-<div class="container">
-
-  <!-- Tab 切换 -->
-  <div class="tab-switch">
-    <button class="tab-btn active" id="tabFormBtn" onclick="switchTab('form')">📝 填写画像</button>
-    <button class="tab-btn" id="tabImportBtn" onclick="switchTab('import')">📋 导入报告</button>
+<!-- 主界面 -->
+<section class="home-screen" id="home">
+  <div class="home-inner">
+    <div class="home-copy">
+      <p class="home-kicker">AI驱动的大学生竞赛服务平台</p>
+      <h1>赛赋 SaiFu</h1>
+      <p class="home-slogan">赛者非异也，善假于赋也</p>
+      <p class="home-desc">参赛者之间的差距，不在于谁更聪明，而在于谁掌握了更好的信息、资源和工具。赛赋要成为每个想参赛的学生「善假于物」的核心载体。</p>
+      <div class="home-actions">
+        <button class="btn btn-primary home-cta" onclick="openProfileWorkspace('form')">开始填写画像</button>
+        <button class="btn btn-outline home-cta" onclick="openProfileWorkspace('target')">进入调研</button>
+      </div>
+    </div>
+    <div class="home-logo-stage" aria-label="赛赋动态品牌展示">
+      <div class="logo-motion-ring">
+        <img class="home-logo-mark" src="logo/ScreenShot_2026-05-20_001400_372.png" alt="赛赋图形标识">
+      </div>
+    </div>
   </div>
+</section>
+
+<div class="container">
+  <section class="workspace-block" id="workspacePanel">
+    <div class="workspace-heading">
+      <p>功能工作台</p>
+      <h2>先填写信息，再把结果单独沉淀</h2>
+    </div>
 
   <!-- 进度条 -->
   <div class="progress-wrap">
@@ -786,35 +814,17 @@ textarea { resize: vertical; min-height: 60px; }
 
 </div><!-- end formArea -->
 
-  <!-- ── 导入报告面板 ── -->
-  <div id="importArea" style="display:none;">
-    <div class="section open" style="border-left: 3px solid var(--accent);">
-      <div class="section-header" style="cursor:default;">
-        <span class="section-num" style="background:var(--accent);">📋</span>
-        <span class="section-title">粘贴用户报告</span>
-        <span class="section-arrow" style="visibility:hidden;">▼</span>
-      </div>
-      <div class="section-body">
-        <div class="field">
-          <label class="field-label">用户微信发来的「赛赋·竞赛匹配报告」全文</label>
-          <textarea id="reportText" placeholder="将用户微信发来的报告全文粘贴到这里...&#10;&#10;示例格式：&#10;📋 赛赋·竞赛匹配报告&#10;━━━━━━━━━━━━━━━━&#10;姓名：张三&#10;学校：清华大学&#10;专业：计算机科学与技术&#10;..." style="min-height:260px;font-size:13px;font-family:monospace;"></textarea>
-        </div>
-        <div class="match-btn-wrap">
-          <button class="btn-match" id="btnResearch" onclick="startResearch()">
-            🔍 开始调研
-          </button>
-          <p class="match-hint">AI 将解析报告数据，并对该用户进行个性化竞赛调研，预计需要 30-60 秒</p>
-        </div>
-      </div>
-    </div>
-  </div>
-
   <!-- 加载状态 -->
   <div id="loadingArea" style="display:none">
     <div class="loading-card">
       <div class="spinner"></div>
       <h3>AI 正在搜索和匹配竞赛...</h3>
       <p class="loading-model-info" id="loadingModelInfo"></p>
+      <div class="loading-queue" id="queueStatus" style="display:none">
+        <p class="queue-badge">🔄 排队中</p>
+        <p class="queue-count" id="queueCount">前面还有 0 人</p>
+        <p class="queue-hint">系统正在按提交顺序处理，请耐心等候</p>
+      </div>
       <div class="loading-steps">
         <div class="load-step" id="loadStep1">• 正在生成搜索关键词...</div>
         <div class="load-step" id="loadStep2">• 正在搜索最新竞赛信息...</div>
@@ -834,7 +844,18 @@ textarea { resize: vertical; min-height: 60px; }
       <button class="btn-retry" onclick="retryMatch()">🔄 重试</button>
     </div>
   </div>
+  </section>
 
+  <section class="workspace-block results-workspace" id="resultsWorkspace">
+    <div class="workspace-heading">
+      <p>调研结果</p>
+      <h2>推荐竞赛、备赛建议与风险提示</h2>
+    </div>
+    <div class="results-empty" id="resultsEmptyState">
+      <strong>结果会在这里集中展示</strong>
+      <span>完成画像匹配或定向调研后，可在这里查看结果与历史记录。</span>
+      <button class="btn btn-outline btn-sm" onclick="openProfileWorkspace('target')">去调研</button>
+    </div>
   <!-- ══ 调研历史 ══ -->
   <div class="history-panel" id="historyPanel">
     <div class="history-header">
@@ -905,6 +926,7 @@ textarea { resize: vertical; min-height: 60px; }
       <p class="export-hint" id="exportHint2">💡 加载中...</p>
     </div>
   </div>
+  </section>
 
 </div>
 
