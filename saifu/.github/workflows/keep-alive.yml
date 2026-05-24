@@ -11,4 +11,4 @@ jobs:
     steps:
       - name: Ping backend health endpoint
         run: |
-          curl -s -o /dev/null -w "%{http_code}" https://你的后端地址.onrender.com/api/health || echo "ping failed"
+          curl -s -o /dev/null -w "%{http_code}" https://saifu-backend-pk86.onrender.com/api/health || echo "ping failed"

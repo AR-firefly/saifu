@@ -1,6 +1,6 @@
 """
-赛赋(SaiFu) API 消费预算追踪 + 使用分析 — 限制服务端 DeepSeek 总消费不超过 5 元。
-超过上限后所有用户需自备密钥，前端显示「小雷已破产」。
+赛赋(SaiFu) API 消费预算追踪 + 使用分析 — 限制服务端 AI API 总消费不超过预算上限。
+超过上限后所有用户需自备密钥。
 
 同时记录每笔调用的详细信息（类型、token、费用、是否管理员），
 支持按类型/用户/日期等维度查询分析数据。
@@ -253,8 +253,8 @@ def record_usage(prompt_tokens: int, completion_tokens: int):
 def get_bankrupt_message() -> str:
     """破产提示消息。"""
     return (
-        "[BANKRUPT] 小雷已破产 😭\n"
-        "服务端 DeepSeek API 的 5 元预算已耗尽，请使用自己的 API 密钥继续使用赛赋。\n"
+        "[BANKRUPT] 赛赋暂停服务\n"
+        "服务端 AI API 预算已耗尽，请使用自己的 API 密钥继续使用赛赋。\n"
         "点击下方按钮设置你的密钥（支持 DeepSeek / 豆包 / OpenAI 兼容平台）"
     )
 

@@ -34,6 +34,5 @@ MAX_CLOSED_COMPETITIONS = 1  # 已截止竞赛最多保留几条
 SAIFU_ENABLED = os.environ.get("SAIFU_ENABLED", "true").lower() != "false"
 ADMIN_HASH = os.environ.get(
     "ADMIN_HASH",
-    "fea2b9dcfc927a0c9d6fad5781f64b60754dce0ea76bbeca9eac202c553b049f",
-)  # SHA256(管理员密码)，生产环境建议放到 Render 环境变量
-ADMIN_SESSION_SECRET = os.environ.get("ADMIN_SESSION_SECRET") or LLM_API_KEY or ADMIN_HASH
+)  # SHA256(管理员密码)，必须通过环境变量设置（Render/本地.env）
+ADMIN_SESSION_SECRET = os.environ.get("ADMIN_SESSION_SECRET") or LLM_API_KEY or (ADMIN_HASH or "")

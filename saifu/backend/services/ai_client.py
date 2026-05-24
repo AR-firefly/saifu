@@ -11,7 +11,7 @@ from services.budget import check_budget, record_usage, is_bankrupt, get_bankrup
 
 
 class ServerAPIExhausted(Exception):
-    """服务器 API 额度耗尽或用户密钥无效时抛出。前端捕获后提示「小雷已破产」。"""
+    """服务器 API 额度耗尽或用户密钥无效时抛出。前端捕获后提示「赛赋暂停服务」。
     pass
 
 
