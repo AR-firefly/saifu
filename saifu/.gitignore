@@ -9,34 +9,9 @@ __pycache__/
 # 运行时文件
 *.log
 
-# 文档/需求/提示词（非代码，含个人信息）
-提示词-*.md
-需求文档-*.md
-Q&A-*.md
-给AI的指令-先读我.md
-技术文档-*.md
-README.md
-
-# 测试/调试产物
-test_*.json
-test_*.py
-test_*.md
-test_*.ps1
-*.ps1
-dedup_results.json
-
-# 参赛作品打包
+# 参赛作品打包（大文件）
 赛赋SaiFu-参赛作品包-*/
 赛赋SaiFu-参赛作品包-*.zip
-
-# 截图/图片/二维码（非源码，含隐私）
-logo/
-images/
-*.jpg
-*.png
-
-# 推广/营销文案
-static-form/*.md
 
 # Vercel 项目配置
 .vercel/
