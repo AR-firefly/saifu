@@ -1,0 +1,74 @@
+# ============================================
+# Git 仓库清理 — 只上传项目源码和项目信息
+# ============================================
+
+# AI 工作文件
+CLAUDE.md
+AGENTS.md
+.claude/
+.agents/
+
+# AI 对话记录（含隐私）
+conversations/
+
+# 竞赛过程文件（含隐私数据）
+01-调研/
+02-方案/
+03-素材/
+04-PPT/
+05-复盘/
+
+# 队友相关（含真实姓名等隐私）
+商业队友*
+分享/
+projects/
+郭雷赛赋项目全流程知识库总结文件夹/
+
+# 临时文件
+_temp_*
+tmp_*
+temp_*
+bp_extracted.txt
+*mermaid*
+C:*
+D:*
+
+# 工具脚本（本地用）
+_md2docx.py
+convert_md_to_docx.py
+render_mermaid.py
+清理Git仓库.ps1
+运行.bat
+package.json
+package-lock.json
+
+# 环境变量（含密钥！）
+.env
+
+# 日志文件
+*.log
+tunnel*
+
+# 压缩包
+*.zip
+*.rar
+*.7z
+
+# Python 缓存
+__pycache__/
+*.pyc
+*.pyo
+
+# Node
+node_modules/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
