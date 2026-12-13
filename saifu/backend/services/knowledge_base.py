@@ -494,6 +494,90 @@ def find_related_case(name: str) -> dict | None:
 # 本地优先匹配 — 从 84 项 A 类知识库中匹配（不联网，不用 LLM）
 # ═══════════════════════════════════════════════════════════
 
+# 常见学生口语/简称 → 知识库规范词（解决「视传」命中不了「视觉传达设计」这类同义问题）
+_SYNONYM_MAP = {
+    "视传": ["视觉传达", "视觉传达设计", "广告艺术", "平面设计"],
+    "数媒": ["数字媒体", "数字艺术", "动画", "动漫"],
+    "软工": ["软件工程", "软件", "计算机"],
+    "计科": ["计算机", "计算机科学", "软件"],
+    "计算机": ["软件", "程序设计", "人工智能", "信息安全"],
+    "ai": ["人工智能", "机器学习", "深度学习", "大模型"],
+    "人工智能": ["机器学习", "深度学习", "大模型"],
+    "大模型": ["人工智能", "机器学习"],
+    "商赛": ["商业", "营销", "金融", "管理", "品牌"],
+    "电商": ["电子商务", "营销", "商业"],
+    "电子": ["电子设计", "电子信息", "电路"],
+    "电气": ["电子", "自动化", "控制"],
+    "自动化": ["机器人", "智能制造", "控制"],
+    "机械": ["机械创新", "机器人", "智能制造"],
+    "土木": ["建筑", "结构设计", "工程"],
+    "建筑": ["土木", "结构设计"],
+    "英语": ["外语", "翻译", "演讲"],
+    "翻译": ["英语", "外语"],
+    "医": ["医学", "临床", "生命科学"],
+    "生物": ["生命科学", "医学", "药学"],
+    "化工": ["化学", "材料", "能源"],
+    "材料": ["化工", "能源"],
+    "数学": ["数学建模", "统计", "力学"],
+    "统计": ["数学", "数据分析", "数学建模"],
+}
+
+
+def _char_bigrams(text: str) -> set:
+    """把文本切成重叠的双字 bigram（中文友好，无需分词器）。"""
+    text = _re.sub(r"[^0-9a-z\u4e00-\u9fff]+", "", str(text or "").lower())
+    if len(text) < 2:
+        return {text} if text else set()
+    return {text[i:i + 2] for i in range(len(text) - 1)}
+
+
+def _terms_bigrams(terms) -> set:
+    s = set()
+    for t in terms:
+        s |= _char_bigrams(t)
+    return s
+
+
+def _overlap(a: set, b: set) -> float:
+    if not a or not b:
+        return 0.0
+    return len(a & b) / max(len(a | b), 1)
+
+
+def _expand_terms(keywords: set) -> set:
+    """把简称/口语展开成同义词，扩大召回（原始词保留）。"""
+    out = set(keywords)
+    for kw in list(keywords):
+        for syn in _SYNONYM_MAP.get(kw, []):
+            out.add(syn)
+    return out
+
+
+def _score_entry_v2(entry: dict, query_bigrams: set, terms: set) -> tuple[float, int]:
+    """按字段加权计算 bigram 重叠分。name 命中权重最高，requirements 最低。"""
+    fields = [
+        ("name", 5),
+        ("alt_name", 4),
+        ("work_type", 2),
+        ("requirements", 1),
+        ("format", 1),
+    ]
+    total = 0.0
+    name_text = str(entry.get("name", "") or "").lower()
+    name_hits = 0
+    for field, weight in fields:
+        text = str(entry.get(field, "") or "")
+        bg = _char_bigrams(text)
+        if not bg:
+            continue
+        total += weight * _overlap(query_bigrams, bg) * 100
+    # 名称命中计数（供 match_reason 使用）
+    for t in terms:
+        if t and t in name_text:
+            name_hits += 1
+    return total, name_hits
+
+
 def _extract_profile_keywords(profile: dict) -> set[str]:
     """从学生画像提取有意义的搜索关键词（已分词、小写）。"""
     keywords: set[str] = set()
@@ -651,14 +735,18 @@ def _kb_entry_to_result(entry: dict, score: int, hit_count: int, profile: dict) 
 def local_match_from_kb(profile: dict, top_n: int = 15) -> list[dict]:
     """从 84 项 A 类竞赛知识库中本地匹配（不联网，不用 LLM）。
 
-    匹配策略：
-    1. 从学生画像提取关键词（专业/兴趣/技能/目标）
-    2. 遍历 84 项竞赛，在 name + work_type + requirements 中查找关键词
-    3. 命中关键词越多分数越高，名称命中额外加分
-    4. 返回 top_n 条，按分数降序排列
+    v2 匹配策略（替代原来的「关键词子串包含」）：
+    1. 从学生画像提取关键词，并做同义词展开（视传→视觉传达设计 等）；
+    2. 对每个竞赛，把 name / alt_name / work_type / requirements / format 切成
+       双字 bigram，与查询词 bigram 做 Jaccard 重叠打分，按字段加权；
+    3. 重叠分 > 0 才入围，换算成 50~95 的 match_score 后排序返回。
     """
-    keywords = _extract_profile_keywords(profile)
+    keywords = _expand_terms(_extract_profile_keywords(profile))
     if not keywords:
+        return []
+
+    query_bigrams = _terms_bigrams(keywords)
+    if not query_bigrams:
         return []
 
     seen_ids: set = set()
@@ -670,34 +758,16 @@ def local_match_from_kb(profile: dict, top_n: int = 15) -> list[dict]:
             continue
         seen_ids.add(cid)
 
-        # 构建竞赛搜索文本
-        comp_text = " ".join([
-            str(entry.get("name", "")),
-            str(entry.get("work_type", "")),
-            str(entry.get("requirements", "")),
-        ]).lower()
-
-        # 统计命中关键词
-        hits = 0
-        name_hits = 0
-        comp_name_lower = str(entry.get("name", "")).lower()
-        for kw in keywords:
-            if kw in comp_text:
-                hits += 1
-                if kw in comp_name_lower:
-                    name_hits += 1
-
-        if hits == 0:
+        overlap_score, name_hits = _score_entry_v2(entry, query_bigrams, keywords)
+        if overlap_score <= 0:
             continue
 
-        # 计分：基础 50 + 每命中 8 分 + 名称命中额外 5 分
-        score = min(50 + hits * 8 + name_hits * 5, 95)
-        scored.append((entry, score, hits))
+        # 加权分换算到 50~95（低分也保留，避免一刀切漏掉弱相关但可用的赛事）
+        score = min(50 + int(round(overlap_score)), 95)
+        scored.append((entry, score, name_hits + 1))
 
-    # 按分数排序
     scored.sort(key=lambda x: x[1], reverse=True)
 
-    # 转换为结果 dict
     results = []
     for entry, score, hits in scored[:top_n]:
         results.append(_kb_entry_to_result(entry, score, hits, profile))

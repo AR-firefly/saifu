@@ -11,7 +11,7 @@ from services.budget import check_budget, record_usage, is_bankrupt, get_bankrup
 
 
 class ServerAPIExhausted(Exception):
-    """服务器 API 额度耗尽或用户密钥无效时抛出。前端捕获后提示「赛赋暂停服务」。
+    """服务器 API 额度耗尽或用户密钥无效时抛出。前端捕获后提示「赛赋暂停服务」。"""
     pass
 
 
@@ -25,8 +25,19 @@ def _is_using_server_key(api_key=None) -> bool:
     return not bool(api_key)
 
 
-# 全局默认客户端（使用服务器 Key）
-_default_client = OpenAI(api_key=LLM_API_KEY, base_url=LLM_BASE_URL, timeout=120.0)
+# 全局默认客户端（使用服务器 Key）—— 惰性创建：缺 Key 时不阻塞 import / 离线测试
+_default_client = None
+
+
+def _get_default_client():
+    global _default_client
+    if _default_client is None:
+        if not LLM_API_KEY:
+            raise ServerAPIExhausted(
+                "[NO_KEY] 未配置 LLM_API_KEY，无法调用 AI 服务，请在 backend/.env 中设置。"
+            )
+        _default_client = OpenAI(api_key=LLM_API_KEY, base_url=LLM_BASE_URL, timeout=120.0)
+    return _default_client
 
 # 用户客户端缓存：按 (key, base_url, model) 去重
 _user_clients: dict = {}
@@ -54,7 +65,7 @@ def _get_client(api_key=None, api_base=None, api_model=None):
     key, base, model = _parse_llm_config(api_key, api_base, api_model)
 
     if not key:
-        return _default_client, model
+        return _get_default_client(), model
 
     cache_key = f"{key}@{base}@{model}"
     if cache_key not in _user_clients:
@@ -66,7 +77,8 @@ def _get_client(api_key=None, api_base=None, api_model=None):
     return _user_clients[cache_key], model
 
 
-def call_deepseek(messages, temperature=None, max_tokens=None, api_key=None, api_base=None, api_model=None):
+def call_deepseek(messages, temperature=None, max_tokens=None, api_key=None, api_base=None, api_model=None,
+                  response_format=None):
     """调用 LLM API，返回原始文本回复。
 
     Args:
@@ -76,6 +88,7 @@ def call_deepseek(messages, temperature=None, max_tokens=None, api_key=None, api
         api_key: 用户 API Key（字符串或 {"api_key","base_url","model"} dict）
         api_base: 用户指定的 Base URL（可选）
         api_model: 用户指定的模型名（可选）
+        response_format: 可选，如 {"type": "json_object"}（强制模型只吐 JSON 对象）
 
     Returns:
         str: LLM 的原始文本回复
@@ -93,11 +106,15 @@ def call_deepseek(messages, temperature=None, max_tokens=None, api_key=None, api
         raise ServerAPIExhausted(get_bankrupt_message())
 
     try:
+        kwargs = {}
+        if response_format:
+            kwargs["response_format"] = response_format
         resp = client.chat.completions.create(
             model=model,
             messages=messages,
             temperature=temp,
             max_tokens=tokens,
+            **kwargs,
         )
         # ── 记录消费（仅服务端 Key）──
         if using_server_key and resp.usage:
@@ -124,58 +141,80 @@ def call_deepseek(messages, temperature=None, max_tokens=None, api_key=None, api
         raise
 
 
-def call_deepseek_json(messages, temperature=None, max_tokens=None, api_key=None, api_base=None, api_model=None):
+def _extract_json(text: str):
+    """从 LLM 回复中稳健地提取第一个合法 JSON（数组或对象）。
+
+    原实现用一串正则拼凑坏 JSON，遇到「好的，以下是：」前缀 + 代码块 + 尾随文字时
+    经常解析失败返回空。这里改用括号配对扫描 + 字符串状态机，能吃掉任意前后缀。
+    """
+    if not text:
+        return None
+    text = text.strip()
+
+    # 去掉 markdown 代码块围栏
+    text = re.sub(r"^```[a-zA-Z]*\s*", "", text)
+    text = re.sub(r"\s*```\s*$", "", text).strip()
+
+    # 直接尝试整体解析
+    try:
+        return json.loads(text)
+    except Exception:
+        pass
+
+    # 找第一个 [ 或 {，用状态机配平，截取后解析
+    for start_char, end_char in (("[", "]"), ("{", "}")):
+        i = text.find(start_char)
+        if i < 0:
+            continue
+        depth = 0
+        in_str = False
+        escaped = False
+        for j in range(i, len(text)):
+            ch = text[j]
+            if in_str:
+                if escaped:
+                    escaped = False
+                elif ch == "\\":
+                    escaped = True
+                elif ch == '"':
+                    in_str = False
+                continue
+            if ch == '"':
+                in_str = True
+            elif ch == start_char:
+                depth += 1
+            elif ch == end_char:
+                depth -= 1
+                if depth == 0:
+                    try:
+                        return json.loads(text[i:j + 1])
+                    except Exception:
+                        break
+        break
+    return None
+
+
+def call_deepseek_json(messages, temperature=None, max_tokens=None, api_key=None, api_base=None, api_model=None,
+                       response_format=None):
     """调用 LLM API 并解析 JSON 回复。
 
-    自动清理 markdown 代码块、尝试多种 JSON 修复策略。
-
-    Args:
-        messages: OpenAI 格式的消息列表
-        temperature: 温度参数
-        max_tokens: 最大 token 数
-        api_key: 用户 API Key（字符串或 dict）
-        api_base: 用户指定的 Base URL（可选）
-        api_model: 用户指定的模型名（可选）
+    用 _extract_json 做括号配平提取，比原来的正则修复更稳。
+    支持可选 response_format（如 {"type": "json_object"}）。
 
     Returns:
         list[dict]: 解析后的 JSON 列表。解析失败返回空列表。
     """
+    kwargs = {}
+    if response_format:
+        kwargs["response_format"] = response_format
     text = call_deepseek(messages, temperature=temperature, max_tokens=max_tokens,
-                         api_key=api_key, api_base=api_base, api_model=api_model)
+                         api_key=api_key, api_base=api_base, api_model=api_model, **kwargs)
 
-    # ── 清理 markdown 代码块 ──
-    if text.startswith("```"):
-        lines = text.split("\n")
-        text = "\n".join(lines[1:-1] if lines[-1].strip() == "```" else lines[1:])
-
-    # ── 清洗不可见字符 ──
-    text = text.encode("utf-8", "ignore").decode("utf-8")
-    text = "".join(c for c in text if c.isprintable() or c in "\n\r\t ")
-
-    # ── 多重 JSON 修复策略 ──
-    strategies = [text, text.rstrip().rstrip(",") + "\n]"]
-
-    for pattern in [r'\}\s*,?\s*\n', r'\}']:
-        matches = list(re.finditer(pattern, text))
-        if matches:
-            strategies.append(text[:matches[-1].end()].rstrip().rstrip(",") + "\n]")
-
-    last_brace = text.rfind("}")
-    if last_brace > 0:
-        strategies.append(text[:last_brace + 1].rstrip().rstrip(",") + "\n]")
-
-    trimmed = text.strip()
-    if trimmed.startswith("{") and not trimmed.startswith("[{"):
-        strategies.insert(0, "[" + trimmed + "]")
-
-    for s in strategies:
-        try:
-            result = json.loads(s)
-            if isinstance(result, list):
-                return result
-            elif isinstance(result, dict):
-                return [result]
-        except Exception:
-            pass
-
+    result = _extract_json(text)
+    if result is None:
+        return []
+    if isinstance(result, list):
+        return result
+    if isinstance(result, dict):
+        return [result]
     return []

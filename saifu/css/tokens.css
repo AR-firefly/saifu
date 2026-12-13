@@ -1,0 +1,62 @@
+/* ═══════════════════════════════════════
+   赛赋 · 设计令牌
+   颜色/间距/字号/圆角，全部从这里取，页面里不写死数值
+   ═══════════════════════════════════════ */
+
+:root {
+  /* 品牌色：新视觉（深海军蓝 + 靛蓝 + 天空青） */
+  --brand: #4f5be8;
+  --brand-2: #6a5be8;
+  --brand-hover: #3d46c8;
+  --brand-soft: #eef0ff;
+  --navy: #0b1d3a;
+  --cyan: #2fe0d0;
+  --cyan-soft: #e9fbf8;
+
+  /* 中性色 */
+  --bg: #fbfcfe;
+  --surface: #ffffff;
+  --surface-2: #f4f6f9;
+  --border: #e6e9f2;
+  --border-strong: #d3d9e3;
+
+  /* 文字 */
+  --ink: #1f2937;
+  --ink-2: #5a6472;
+  --ink-3: #8b95a5;
+  --on-brand: #ffffff;
+
+  /* 语义色 */
+  --ok: #1f9254;
+  --ok-soft: #e8f6ee;
+  --warn: #b26a00;
+  --warn-soft: #fdf3e3;
+  --danger: #d33b3b;
+  --danger-soft: #fdecec;
+
+  /* 排名金银铜（竞赛卡片渐变顶边条） */
+  --gold: #f0a500;
+  --silver: #8899aa;
+  --bronze: #c4703f;
+
+  /* 圆角 */
+  --r-sm: 8px;
+  --r: 12px;
+  --r-lg: 18px;
+  --r-pill: 999px;
+
+  /* 阴影 */
+  --sh-1: 0 1px 2px rgba(11, 29, 58, .05);
+  --sh-2: 0 12px 32px -20px rgba(11, 29, 58, .22);
+
+  /* 布局 */
+  --nav-h: 60px;
+  --page-w: 1180px;
+
+  /* 字号 */
+  --fs-h1: 26px;
+  --fs-h2: 19px;
+  --fs-body: 14px;
+  --fs-sm: 13px;
+  --fs-xs: 12px;
+}

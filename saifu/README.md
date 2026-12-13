@@ -50,23 +50,35 @@ saifu/
 ├── backend/
 │   ├── main.py              # FastAPI 入口
 │   ├── config.py             # 配置（从环境变量读取 API Key）
+│   ├── storage.py            # SQLite 持久化（任务/免费额度/登录限流）
 │   ├── match/
 │   │   └── engine.py         # 匹配引擎
 │   ├── services/
-│   │   ├── ai_client.py      # DeepSeek API 调用
+│   │   ├── ai_client.py      # DeepSeek API 调用（健壮 JSON 解析）
+│   │   ├── schemas.py        # Pydantic 结果校验
+│   │   ├── citation.py       # 引用核验（关键事实回来源核对）
+│   │   ├── ics_export.py     # .ics 日历导出
 │   │   ├── search.py         # DuckDuckGo + Bing 双引擎搜索
-│   │   ├── knowledge_base.py # 84项A类竞赛知识库 + 匹配/评坑/分类函数
+│   │   ├── knowledge_base.py # 竞赛知识库 + 匹配/评坑/分类函数
 │   │   ├── research.py       # 个性化调研（AI + 知识库双引擎）
 │   │   └── validation.py     # 交叉验证
 │   ├── data/
 │   │   └── 84项A类竞赛知识库.json
+│   ├── tests/                # 45 个 pytest 用例
 │   ├── requirements.txt
 │   └── Procfile
-├── index.html                # 前端首页
+├── index.html                # 前端首页（hash 路由入口）
+├── legacy-app.html           # 旧版单文件前端（对照用）
+├── admin.html                # 管理页
 ├── js/
-│   └── app.js                # 表单收集 + API调用 + 卡片渲染 + 导出
+│   ├── main.js / router.js / store.js   # 入口 + 路由 + 状态
+│   ├── api/                  # 后端接口封装
+│   ├── components/           # navbar / toast / 竞赛卡片
+│   ├── pages/                # 首页/登录/画像/竞赛/调研结果/规划等 9 页
+│   └── data/                 # 竞赛知识库（85项）+ 高校名单
 ├── css/
-│   └── style.css
+│   ├── tokens.css / base.css / pages.css   # 设计变量 / 基础 / 页面
+│   └── style.css             # 旧版样式（对照用）
 └── vercel.json
 ```
 
@@ -78,8 +90,10 @@ saifu/
 | GET | /api/competitions | 84项A类竞赛知识库 |
 | GET | /api/budget | 服务器 API 预算状态 |
 | POST | /api/match | 智能匹配（30-60秒） |
+| GET | /api/match/{task_id}/stream | SSE 流式推送任务状态 |
 | POST | /api/target-research | 定向调研（知道比赛名称） |
 | POST | /api/import-and-research | 导入报告 + 调研分析 |
+| POST | /api/export/ics | 导出截止日期为 .ics 日历 |
 
 ---
 

@@ -1,0 +1,45 @@
+"""匹配引擎离线测试 —— mock 掉搜索与 LLM，验证主流程与 KB 兜底。"""
+import unittest
+from unittest.mock import patch
+
+from match import engine
+
+
+class TestMatchFlow(unittest.TestCase):
+    def test_full_flow_with_mocked_llm(self):
+        profile = {"major": "计算机", "grade": "大二", "skills": "Python", "goals": ["保研加分"]}
+        fake_search = [{"title": "蓝桥杯报名", "url": "https://x", "content": "蓝桥杯报名截止2026-12-20"}]
+
+        def fake_llm(messages, **kwargs):
+            # 无论 open/closed/review 都返回同一条
+            return [{
+                "type": "competition", "name": "蓝桥杯", "match_score": 88,
+                "match_reason": "专业匹配度:高;年级/时间合适度:合适;兴趣/目标契合度:契合",
+                "registration_deadline": "2026-12-20", "fee_amount": "免费",
+                "official_url": "https://dasai.lanqiao.cn",
+            }]
+
+        with patch.object(engine, "search_competitions", return_value=fake_search), \
+             patch.object(engine, "call_deepseek_json", side_effect=fake_llm):
+            result = engine.match_competitions(profile)
+
+        self.assertTrue(result["success"])
+        self.assertGreater(len(result["open"]), 0)
+        self.assertIn("kb_matches_count", result)
+        # 每条结果都有 match_score（schema 校验已把字符串/越界值规范化）
+        for m in result["open"]:
+            self.assertTrue(0 <= int(m.get("match_score", 0)) <= 100)
+
+    def test_search_failure_fallback_to_kb(self):
+        """联网搜索失败但有本地知识库结果时，应返回 KB 兜底而不是报错。"""
+        profile = {"major": "数媒"}
+        with patch.object(engine, "search_competitions", return_value=[]):
+            result = engine.match_competitions(profile)
+
+        self.assertTrue(result["success"])
+        self.assertIn("note", result)
+        self.assertGreater(len(result["open"]), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

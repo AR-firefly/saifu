@@ -1,10 +1,11 @@
 """
-验证模块 — L1 跨搜索结果交叉验证 + L2 LLM 自我审查。
+验证模块 — L1 跨搜索结果交叉验证 + L2 LLM 自我审查 + L1.5 引用核验。
 """
 import re
 from datetime import date
 from statistics import stdev
 from services.ai_client import call_deepseek_json
+from services.citation import verify_competition_claims
 
 
 def cross_source_verify(competitions: list[dict], search_results: list[dict]) -> list[dict]:
@@ -84,6 +85,11 @@ def cross_source_verify(competitions: list[dict], search_results: list[dict]) ->
                 comp_domain = comp_domain_match.group(1)
                 if comp_domain not in urls_found and len(urls_found) > 0:
                     comp["_url_from_search"] = list(urls_found)[:3]
+
+    # ── L1.5 引用核验：关键事实（截止日期/报名费）能否在来源文本中查到 ──
+    # 原实现只做日期离散度分析，编造的日期/费用只要"数量够多"也可能通过；
+    # 这里补一道机械核验：拿去来源里做子串/模糊匹配，匹配不上就标注提醒。
+    competitions = verify_competition_claims(competitions, search_results)
 
     return competitions
 

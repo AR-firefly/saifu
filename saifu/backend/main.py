@@ -4,7 +4,7 @@
 """
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel
 from typing import Optional
 import os
@@ -22,6 +22,8 @@ from services.knowledge_base import COMPETITION_FACTS
 from services.research import run_research
 from services.ai_client import ServerAPIExhausted
 from services.budget import get_budget_status, is_bankrupt, call_ctx_type, call_ctx_admin, get_analytics
+from services.ics_export import competitions_to_events, build_ics
+from storage import get_storage
 
 app = FastAPI(title="赛赋 SaiFu - 智能竞赛匹配平台", version="1.0.0")
 
@@ -43,10 +45,10 @@ async def _require_public_or_admin(request: Request):
     if not _is_admin_request(request):
         raise HTTPException(status_code=503, detail="网站维护中，仅管理员可访问")
 
-# ── 任务存储（内存中）──
-tasks: dict = {}  # task_id -> {"status": "queued"|"processing"|"done"|"error", "result": ..., "created_at": ..., "queue_position": N, "error": ...}
-free_usage_by_client: dict = {}
-admin_login_attempts: dict = {}
+# ── 任务存储（SQLite 持久化，替代原先的内存 dict）──
+# 原实现 tasks/free_usage_by_client/admin_login_attempts 都在内存里，
+# Render 免费层 15 分钟休眠重启后全部丢失。现在落在 data/saifu.db。
+_storage = get_storage()
 
 # ── 并发控制（最多同时处理 5 个匹配/调研任务）──
 match_semaphore = asyncio.Semaphore(5)
@@ -116,52 +118,32 @@ def _require_server_key_quota(request: Request, payload: dict | None):
     if _is_admin_request(request) or _has_user_llm_key(payload):
         return
     key = _client_usage_key(request)
-    used = free_usage_by_client.get(key, 0)
-    if used >= FREE_LIMIT_PER_CLIENT:
+    allowed, _used = _storage.increment_quota(key, FREE_LIMIT_PER_CLIENT)
+    if not allowed:
         raise HTTPException(
             status_code=429,
             detail="免费次数已用完，请在页面右上角设置自己的 API Key 后继续使用",
         )
-    free_usage_by_client[key] = used + 1
 
 
 def _check_admin_login_limit(request: Request):
     key = _client_usage_key(request)
-    now = int(time.time())
-    record = admin_login_attempts.get(key, {"count": 0, "reset_at": now + ADMIN_LOGIN_WINDOW_SECONDS})
-    if record["reset_at"] <= now:
-        record = {"count": 0, "reset_at": now + ADMIN_LOGIN_WINDOW_SECONDS}
-    if record["count"] >= ADMIN_LOGIN_MAX_ATTEMPTS:
-        retry_after = max(record["reset_at"] - now, 1)
+    allowed, retry_after = _storage.check_login_attempt(key, ADMIN_LOGIN_MAX_ATTEMPTS, ADMIN_LOGIN_WINDOW_SECONDS)
+    if not allowed:
         raise HTTPException(status_code=429, detail=f"管理员登录尝试过多，请 {retry_after} 秒后再试")
-    admin_login_attempts[key] = record
 
 
 def _record_admin_login_failure(request: Request):
-    key = _client_usage_key(request)
-    now = int(time.time())
-    record = admin_login_attempts.get(key, {"count": 0, "reset_at": now + ADMIN_LOGIN_WINDOW_SECONDS})
-    if record["reset_at"] <= now:
-        record = {"count": 0, "reset_at": now + ADMIN_LOGIN_WINDOW_SECONDS}
-    record["count"] += 1
-    admin_login_attempts[key] = record
+    _storage.record_login_failure(_client_usage_key(request), ADMIN_LOGIN_WINDOW_SECONDS)
 
 
 def _clear_admin_login_failures(request: Request):
-    admin_login_attempts.pop(_client_usage_key(request), None)
+    _storage.clear_login_failures(_client_usage_key(request))
 
 
 def _get_queue_position(task_id: str) -> int:
     """计算某任务前面还有几个排队的。"""
-    current = tasks.get(task_id)
-    if not current:
-        return 0
-    # 统计创建时间更早且状态为 queued 的任务
-    pos = 0
-    for tid, t in tasks.items():
-        if t.get("status") == "queued" and t.get("created_at", "") < current.get("created_at", ""):
-            pos += 1
-    return pos
+    return _storage.get_queue_position(task_id)
 
 
 class ProfileInput(BaseModel):
@@ -355,13 +337,7 @@ async def start_match(profile: ProfileInput, request: Request):
     _require_server_key_quota(request, profile_dict)
 
     task_id = str(uuid.uuid4())[:8]
-    now = datetime.now().isoformat()
-    tasks[task_id] = {
-        "status": "queued",
-        "created_at": now,
-        "result": None,
-        "error": None,
-    }
+    _storage.save_task(task_id, status="queued")
 
     # 判断是否管理员 & 设置调用上下文（自动传递到后台任务）
     is_admin = _is_admin_request(request)
@@ -387,7 +363,7 @@ async def get_match_result(task_id: str):
     status="done": 已完成，result 字段包含匹配结果
     status="error": 出错，error 字段包含错误信息
     """
-    task = tasks.get(task_id)
+    task = _storage.get_task(task_id)
     if not task:
         return {"success": False, "error": "任务不存在或已过期", "status": "not_found"}
 
@@ -424,7 +400,7 @@ async def _run_match(task_id: str, profile_dict: dict, is_admin: bool = False):
     try:
         # 排队：获取并发槽位
         async with match_semaphore:
-            tasks[task_id]["status"] = "processing"
+            _storage.update_status(task_id, "processing")
             # 在线程池中运行同步匹配函数，避免阻塞事件循环
             call_ctx_type.set("match")
             result = await asyncio.to_thread(match_competitions, profile_dict, api_key=user_llm)
@@ -474,14 +450,11 @@ async def _run_match(task_id: str, profile_dict: dict, is_admin: bool = False):
             total_open = len(open_list)
             total_closed = len(closed_list)
             result["summary"] = f"系统为你匹配到 {total_open} 个报名中的竞赛" + (f"和 {total_closed} 个可提前规划的竞赛" if total_closed else "") + f"。建议优先关注 {names_str}，结合你的专业背景和时间安排，选择匹配度最高的 2-3 个竞赛重点准备。"
-        tasks[task_id]["status"] = "done"
-        tasks[task_id]["result"] = result
+        _storage.set_result(task_id, result)
     except ServerAPIExhausted as e:
-        tasks[task_id]["status"] = "error"
-        tasks[task_id]["error"] = str(e)
+        _storage.set_error(task_id, str(e))
     except Exception as e:
-        tasks[task_id]["status"] = "error"
-        tasks[task_id]["error"] = str(e) or "匹配服务暂时不可用"
+        _storage.set_error(task_id, str(e) or "匹配服务暂时不可用")
 
 
 # ── 定期清理过期任务 ──
@@ -497,12 +470,7 @@ async def start_import_research(body: ImportResearchInput, request: Request):
     _require_server_key_quota(request, user_data)
 
     task_id = "research_" + str(uuid.uuid4())[:8]
-    tasks[task_id] = {
-        "status": "queued",
-        "created_at": datetime.now().isoformat(),
-        "result": None,
-        "error": None,
-    }
+    _storage.save_task(task_id, status="queued")
 
     # 设置调用上下文
     is_admin = _is_admin_request(request)
@@ -527,7 +495,7 @@ async def get_research_result(task_id: str):
     status="done": 已完成，result 字段包含调研结果
     status="error": 出错，error 字段包含错误信息
     """
-    task = tasks.get(task_id)
+    task = _storage.get_task(task_id)
     if not task:
         return {"success": False, "error": "任务不存在或已过期", "status": "not_found"}
 
@@ -579,7 +547,7 @@ async def _run_import_research(task_id: str, user_data: dict, is_admin: bool = F
 
         # 2. 排队获取并发槽位，然后调用 AI 调研
         async with match_semaphore:
-            tasks[task_id]["status"] = "processing"
+            _storage.update_status(task_id, "processing")
             research_result = await asyncio.to_thread(run_research, user_data, api_key=user_llm)
 
         # 3. 保存调研结果到本地 JSON
@@ -589,8 +557,7 @@ async def _run_import_research(task_id: str, user_data: dict, is_admin: bool = F
             json.dump(research_result, f, ensure_ascii=False, indent=2)
 
         # 4. 构建返回结果
-        tasks[task_id]["status"] = "done"
-        tasks[task_id]["result"] = {
+        _storage.set_result(task_id, {
             "success": True,
             "user_name": name,
             "user_school": user_data.get("school", ""),
@@ -600,13 +567,11 @@ async def _run_import_research(task_id: str, user_data: dict, is_admin: bool = F
             "advice": research_result.get("advice", {}),
             "risks": research_result.get("risks", []),
             "summary": research_result.get("summary", ""),
-        }
+        })
     except ServerAPIExhausted as e:
-        tasks[task_id]["status"] = "error"
-        tasks[task_id]["error"] = str(e)
+        _storage.set_error(task_id, str(e))
     except Exception as e:
-        tasks[task_id]["status"] = "error"
-        tasks[task_id]["error"] = str(e) or "调研服务暂时不可用"
+        _storage.set_error(task_id, str(e) or "调研服务暂时不可用")
 
 
 # ── 定向调研 API（知道比赛名称 → 深度分析）──
@@ -621,12 +586,7 @@ async def start_target_research(body: TargetResearchInput, request: Request):
     _require_server_key_quota(request, profile_dict)
 
     task_id = "target_" + str(uuid.uuid4())[:8]
-    tasks[task_id] = {
-        "status": "queued",
-        "created_at": datetime.now().isoformat(),
-        "result": None,
-        "error": None,
-    }
+    _storage.save_task(task_id, status="queued")
 
     # 设置调用上下文
     is_admin = _is_admin_request(request)
@@ -646,7 +606,7 @@ async def start_target_research(body: TargetResearchInput, request: Request):
 @app.get("/api/target-research/{task_id}")
 async def get_target_research_result(task_id: str):
     """查询定向调研任务状态和结果。"""
-    task = tasks.get(task_id)
+    task = _storage.get_task(task_id)
     if not task:
         return {"success": False, "error": "任务不存在或已过期", "status": "not_found"}
 
@@ -684,38 +644,81 @@ async def _run_target_research(task_id: str, profile_dict: dict, is_admin: bool 
 
     try:
         async with match_semaphore:
-            tasks[task_id]["status"] = "processing"
+            _storage.update_status(task_id, "processing")
             result = await asyncio.to_thread(run_targeted_research, profile_dict, api_key=user_llm)
-        tasks[task_id]["status"] = "done"
-        tasks[task_id]["result"] = {
+        _storage.set_result(task_id, {
             "success": True,
             "user_name": profile_dict.get("alias", "") or profile_dict.get("school", ""),
             "recommendations": result.get("recommendations", []),
             "advice": result.get("advice", {}),
             "risks": result.get("risks", []),
             "summary": result.get("summary", ""),
-        }
+        })
     except ServerAPIExhausted as e:
-        tasks[task_id]["status"] = "error"
-        tasks[task_id]["error"] = str(e)
+        _storage.set_error(task_id, str(e))
     except Exception as e:
         logging.exception("定向调研失败")
-        tasks[task_id]["status"] = "error"
-        tasks[task_id]["error"] = str(e) or "定向调研服务暂时不可用"
+        _storage.set_error(task_id, str(e) or "定向调研服务暂时不可用")
 
 
 async def _cleanup_old_tasks():
-    """每 5 分钟清理超过 30 分钟的任务。"""
+    """每 5 分钟清理超过 30 分钟的任务（现在直接删 SQLite 里的旧任务）。"""
+    from datetime import timedelta
     while True:
         await asyncio.sleep(300)
-        now = datetime.now()
-        to_remove = []
-        for tid, task in tasks.items():
-            created = datetime.fromisoformat(task["created_at"])
-            if (now - created).total_seconds() > 1800:
-                to_remove.append(tid)
-        for tid in to_remove:
-            del tasks[tid]
+        before = (datetime.now() - timedelta(minutes=30)).isoformat()
+        _storage.delete_old_tasks(before)
+
+
+class IcsExportInput(BaseModel):
+    """日历导出请求体：直接传前端已拿到的匹配结果。"""
+    competitions: list = []
+    remind_days: int = 7
+
+
+@app.post("/api/export/ics")
+async def export_ics(body: IcsExportInput):
+    """把匹配结果里的截止日期导出为 .ics 日历文件（可导入手机/桌面日历）。
+
+    只导出有明确 YYYY-MM-DD 截止日期的竞赛，跳过「每年5-8月」这类模糊时间。
+    """
+    events = competitions_to_events(body.competitions, remind_days=body.remind_days)
+    ics_text = build_ics(events, remind_days=body.remind_days)
+    return StreamingResponse(
+        iter([ics_text]),
+        media_type="text/calendar",
+        headers={"Content-Disposition": "attachment; filename=saifu_competitions.ics"},
+    )
+
+
+@app.get("/api/match/{task_id}/stream")
+async def stream_match(task_id: str):
+    """SSE 流式返回任务状态 —— 替代前端每 2 秒轮询一次。
+
+    前端可改为 new EventSource(...) 订阅，状态变化即推送，任务结束自动关闭。
+    """
+    async def gen():
+        last_status = None
+        for _ in range(600):  # 最多等 10 分钟
+            task = _storage.get_task(task_id)
+            if task is None:
+                yield f"data: {__import__('json').dumps({'status': 'not_found'}, ensure_ascii=False)}\n\n"
+                return
+            status = task["status"]
+            if status != last_status:
+                payload = {
+                    "status": status,
+                    "queue_position": _get_queue_position(task_id) if status == "queued" else 0,
+                    "result": task["result"],
+                    "error": task["error"],
+                }
+                yield f"data: {__import__('json').dumps(payload, ensure_ascii=False)}\n\n"
+                last_status = status
+            if status in ("done", "error"):
+                return
+            await asyncio.sleep(1)
+    return StreamingResponse(gen(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
 @app.on_event("startup")

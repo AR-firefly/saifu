@@ -1,0 +1,359 @@
+/**
+ * pages/profileForm.js — P3 画像表单
+ *
+ * 6 字段 + 学校模糊搜索 + 动态追问（按技能方向推测细分字段）+ 自定义技能（其他）+ 必填校验。
+ * 「动态追问」：选了某个技能方向，就推测你可能需要补充的细分信息并展示对应追问，
+ * 没选的技能不会出现追问——既保证字段可选，又不会一次铺开一堆字段。
+ */
+
+import { store } from '../store.js';
+import { go } from '../router.js';
+import { toast } from '../components/toast.js';
+import { SCHOOLS } from '../data/schools.js';
+
+const GRADES = ['大一', '大二', '大三', '大四', '研一', '研二', '研三'];
+const SKILLS = [
+  '编程开发', '算法竞赛', '人工智能 / 大模型', '数据分析',
+  'UI / 视觉设计', '文案写作', '视频 / 剪辑', '硬件 / 嵌入式',
+  '产品 / 策划', '演讲 / 答辩',
+];
+const GOALS = ['保研加分', '求职直通', '拿奖金', '丰富简历', '能力锻炼', '企业实习'];
+const INTERESTS = ['计算机 / 技术', '设计 / 艺术', '商业 / 创业', '学术 / 科研', '文体 / 竞赛', '公益 / 实践'];
+
+// 选某个技能方向 → 推测可能需要的细分追问（拓展：动态关联提问）
+const SKILL_FOLLOWUPS = {
+  '算法竞赛': { q: '是否参加过 ACM / 数模这类算法竞赛？', options: ['参加过', '没参加过'], single: true },
+  '编程开发': { q: '熟悉哪些语言？', options: ['C/C++', 'Java', 'Python', '前端 JS/TS', 'Go/Rust'] },
+  '人工智能 / 大模型': { q: '用过哪些框架 / 工具？', options: ['PyTorch', 'TensorFlow', '大模型 API', 'OpenCV', '没怎么用过'] },
+  '数据分析': { q: '熟悉哪些工具？', options: ['Python', 'SQL', 'Excel', '可视化（Tableau / BI）'] },
+  'UI / 视觉设计': { q: '擅长哪些方向？', options: ['平面', '插画', '交互 / UI', '动效'] },
+  '文案写作': { q: '擅长哪些类型？', options: ['公众号 / 自媒体', '短视频脚本', '学术写作', '商业文案'] },
+  '视频 / 剪辑': { q: '擅长哪些？', options: ['剪辑', '拍摄', '动画', '特效'] },
+  '硬件 / 嵌入式': { q: '熟悉哪些？', options: ['单片机', '树莓派', 'FPGA', '传感器 / 电路'] },
+  '产品 / 策划': { q: '擅长哪些？', options: ['产品设计', '项目策划', '运营', '路演 / 答辩'] },
+  '演讲 / 答辩': { q: '参加过哪些？', options: ['辩论', '演讲比赛', '项目路演', '没参加过'] },
+};
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (m) =>
+  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+
+function chipGroup(name, options, selected, single) {
+  const sel = new Set(selected || []);
+  return `<div class="chip-select" data-group="${name}"${single ? ' data-single="1"' : ''}>` +
+    options.map((o) => `<button type="button" class="chip-opt${sel.has(o) ? ' on' : ''}" data-value="${esc(o)}">${esc(o)}</button>`).join('') +
+    `</div>`;
+}
+
+let customSkills = [];
+
+export default function profileForm() {
+  const p = store.profile || {};
+  customSkills = p.customSkills || [];
+
+  return {
+    title: '填写画像',
+    nav: 'profile',
+    html: `<div class="page">
+  <div class="page-head">
+    <h1>填写画像</h1>
+    <p>6 个字段，1 分钟填完。选技能方向后，会自动推测并追问几个细分问题，帮你把画像补得更准。</p>
+  </div>
+
+  <div class="progress-wrap">
+    <div class="progress-info"><span>完成度</span><span id="progressPercent">0%</span></div>
+    <div class="progress-track"><div class="progress-fill" id="progressFill" style="width:0%"></div></div>
+  </div>
+
+  <form class="profile-form" id="profileForm" novalidate>
+    <div class="pf-header">
+      <div class="pf-header-left">
+        <h2>🎯 用户画像</h2>
+        <span class="badge badge-required">⭐ 必填</span>
+        <span class="badge badge-optional">△ 选填</span>
+      </div>
+      <div class="pf-header-actions">
+        <button class="btn btn-ghost btn-sm" type="button" id="clearBtn">🗑 清空</button>
+        <button class="btn btn-ghost btn-sm" type="button" id="draftBtn">📂 恢复草稿</button>
+      </div>
+    </div>
+
+    <div class="section open" id="sec-basic">
+      <div class="section-header" data-toggle="sec-basic">
+        <span class="section-num num-required">一</span>
+        <span class="section-title">基本信息</span>
+        <span class="section-badge badge-required">⭐必填</span>
+        <span class="section-arrow">▼</span>
+      </div>
+      <div class="section-body">
+        <div class="form-group" data-field="school">
+          <label class="form-label" for="schoolInput">学校 <i class="req">*</i></label>
+          <div class="school-search">
+            <input class="input" id="schoolInput" placeholder="输入学校名，如：华中科技 / 华科" autocomplete="off" value="${esc(p.school || '')}">
+            <div class="school-drop" id="schoolDrop"></div>
+          </div>
+          <p class="form-hint">输入 1~2 个字自动下拉匹配（最多 8 条），没有的话直接手填即可。</p>
+          <p class="err-tip">请填写学校</p>
+        </div>
+        <div class="form-group" data-field="major">
+          <label class="form-label" for="majorInput">专业 <i class="req">*</i></label>
+          <input class="input" id="majorInput" placeholder="如：软件工程 / 视觉传达设计 / 临床医学" autocomplete="off" value="${esc(p.major || '')}">
+          <p class="err-tip">请填写专业</p>
+        </div>
+        <div class="form-group" data-field="grade">
+          <label class="form-label">年级 <i class="req">*</i></label>
+          ${chipGroup('grade', GRADES, [p.grade], true)}
+          <p class="err-tip">请选择年级</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="section open" id="sec-pref">
+      <div class="section-header" data-toggle="sec-pref">
+        <span class="section-num num-optional">二</span>
+        <span class="section-title">参赛偏好</span>
+        <span class="section-badge badge-optional">△选填</span>
+        <span class="section-arrow">▼</span>
+      </div>
+      <div class="section-body">
+        <div class="form-group">
+          <label class="form-label">核心技能 / 方向（多选）</label>
+          <div class="chip-select" data-group="skills">
+            ${SKILLS.map((o) => `<button type="button" class="chip-opt${(p.skills || []).includes(o) ? ' on' : ''}" data-value="${esc(o)}">${esc(o)}</button>`).join('')}
+            <button type="button" class="chip-opt chip-other" id="addSkillBtn">➕ 其他</button>
+          </div>
+          <div class="custom-skills" id="customSkills"></div>
+          <div class="skill-add" id="skillAdd" hidden>
+            <input class="input" id="customSkillInput" placeholder="输入你的技能，回车添加（如：金融建模、摄影）">
+          </div>
+        </div>
+
+        <div class="followups" id="followups"></div>
+
+        <div class="form-group">
+          <label class="form-label">参赛目标（多选）</label>
+          ${chipGroup('goals', GOALS, p.goals)}
+        </div>
+        <div class="form-group">
+          <label class="form-label">兴趣领域（多选）</label>
+          ${chipGroup('interests', INTERESTS, p.interests)}
+        </div>
+      </div>
+    </div>
+
+    <div class="form-actions">
+      <button class="btn btn-primary" type="submit">🔍 开始调研 →</button>
+      <p class="form-note">提交后 AI 开始调研，约 30~60 秒。</p>
+    </div>
+  </form>
+</div>`,
+
+    after(root) {
+      const form = root.querySelector('#profileForm');
+      const schoolInput = root.querySelector('#schoolInput');
+      const schoolDrop = root.querySelector('#schoolDrop');
+      const schoolGroup = form.querySelector('[data-field="school"]');
+      const majorInput = root.querySelector('#majorInput');
+      const majorGroup = form.querySelector('[data-field="major"]');
+      const gradeGroup = form.querySelector('[data-field="grade"]');
+      const followupsBox = root.querySelector('#followups');
+      const customSkillsBox = root.querySelector('#customSkills');
+      const skillAdd = root.querySelector('#skillAdd');
+      const customSkillInput = root.querySelector('#customSkillInput');
+      const progressPercent = root.querySelector('#progressPercent');
+      const progressFill = root.querySelector('#progressFill');
+
+      const selectedOf = (name) =>
+        Array.from(form.querySelectorAll(`[data-group="${name}"] .chip-opt.on`)).map((b) => b.dataset.value).filter(Boolean);
+
+      function setChips(name, values) {
+        const sel = new Set(values || []);
+        form.querySelectorAll(`[data-group="${name}"] .chip-opt`).forEach((b) => {
+          b.classList.toggle('on', sel.has(b.dataset.value));
+        });
+      }
+
+      // ── 进度条 ──
+      function updateProgress() {
+        const filled = [
+          schoolInput.value.trim(), majorInput.value.trim(), selectedOf('grade')[0],
+          (selectedOf('skills').length + customSkills.length), selectedOf('goals').length, selectedOf('interests').length,
+        ].filter(Boolean).length;
+        const pct = Math.round((filled / 6) * 100);
+        progressPercent.textContent = pct + '%';
+        progressFill.style.width = pct + '%';
+      }
+
+      // ── 动态追问：按选中的技能方向渲染 ──
+      function renderFollowups() {
+        const selected = selectedOf('skills');
+        followupsBox.innerHTML = selected.map((skill) => {
+          const fu = SKILL_FOLLOWUPS[skill];
+          if (!fu) return '';
+          const prev = (store.profile?.followups || {})[skill] || [];
+          return `<div class="followup" data-skill="${esc(skill)}">
+            <label class="form-label">追问：${fu.q}</label>
+            ${chipGroup('fu:' + skill, fu.options, prev, fu.single)}
+          </div>`;
+        }).join('');
+      }
+
+      // ── 自定义技能（其他）──
+      function renderCustom() {
+        customSkillsBox.innerHTML = customSkills.map((s, i) =>
+          `<span class="custom-chip">${esc(s)}<button type="button" class="custom-del" data-idx="${i}">×</button></span>`
+        ).join('');
+      }
+      function addCustomSkill() {
+        const v = customSkillInput.value.trim();
+        if (!v) return;
+        if (customSkills.includes(v)) { toast('这个技能已经加过了', 'err'); return; }
+        customSkills.push(v);
+        customSkillInput.value = '';
+        renderCustom();
+        updateProgress();
+      }
+      root.querySelector('#addSkillBtn').addEventListener('click', () => {
+        skillAdd.hidden = false;
+        customSkillInput.focus();
+      });
+      customSkillInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); addCustomSkill(); }
+        if (e.key === 'Escape') { skillAdd.hidden = true; }
+      });
+      customSkillInput.addEventListener('blur', () => {
+        if (!customSkillInput.value.trim()) skillAdd.hidden = true;
+      });
+      customSkillsBox.addEventListener('click', (e) => {
+        const btn = e.target.closest('.custom-del');
+        if (!btn) return;
+        customSkills.splice(Number(btn.dataset.idx), 1);
+        renderCustom();
+        updateProgress();
+      });
+
+      // ── 折叠分段 ──
+      form.querySelectorAll('.section-header').forEach((h) => {
+        h.addEventListener('click', () => {
+          const sec = document.getElementById(h.dataset.toggle);
+          if (sec) sec.classList.toggle('open');
+        });
+      });
+
+      // ── 学校模糊搜索 ──
+      function matchSchools(kw) {
+        if (!kw) return [];
+        const chars = [...kw];
+        const scored = SCHOOLS.map((s) => {
+          if (s.includes(kw)) return { s, order: 0 };
+          if (chars.every((c) => s.includes(c))) return { s, order: 1 };
+          return null;
+        }).filter(Boolean).sort((a, b) => a.order - b.order);
+        return scored.map((x) => x.s).slice(0, 8);
+      }
+      function highlight(s, kw) {
+        const i = s.indexOf(kw);
+        if (i >= 0) return esc(s.slice(0, i)) + '<mark>' + esc(kw) + '</mark>' + esc(s.slice(i + kw.length));
+        return esc(s);
+      }
+      function renderDrop(list) {
+        if (!list.length) { schoolDrop.innerHTML = ''; schoolDrop.classList.remove('open'); return; }
+        const kw = schoolInput.value.trim();
+        schoolDrop.innerHTML = list.map((s) =>
+          `<button type="button" class="school-item" data-school="${esc(s)}">${highlight(s, kw)}</button>`
+        ).join('');
+        schoolDrop.classList.add('open');
+      }
+      schoolInput.addEventListener('input', () => { renderDrop(matchSchools(schoolInput.value.trim())); schoolGroup.classList.remove('err'); updateProgress(); });
+      schoolInput.addEventListener('focus', () => { if (schoolInput.value.trim()) renderDrop(matchSchools(schoolInput.value.trim())); });
+      schoolInput.addEventListener('keydown', (e) => { if (e.key === 'Escape') schoolDrop.classList.remove('open'); if (e.key === 'Enter') { e.preventDefault(); schoolDrop.classList.remove('open'); } });
+      schoolInput.addEventListener('blur', () => setTimeout(() => schoolDrop.classList.remove('open'), 150));
+      schoolDrop.addEventListener('mousedown', (e) => {
+        const item = e.target.closest('.school-item');
+        if (!item) return;
+        e.preventDefault();
+        schoolInput.value = item.dataset.school;
+        schoolDrop.classList.remove('open');
+        schoolGroup.classList.remove('err');
+        updateProgress();
+      });
+      majorInput.addEventListener('input', () => { majorGroup.classList.remove('err'); updateProgress(); });
+
+      // ── chips 切换（事件委托，动态追问组也能响应）──
+      form.addEventListener('click', (e) => {
+        const btn = e.target.closest('.chip-opt');
+        if (!btn) return;
+        if (btn.id === 'addSkillBtn') return;
+        const group = btn.closest('.chip-select');
+        if (!group) return;
+        const name = group.dataset.group;
+        const isSingle = group.dataset.single === '1';
+        if (isSingle) { group.querySelectorAll('.chip-opt').forEach((b) => b.classList.remove('on')); btn.classList.add('on'); }
+        else { btn.classList.toggle('on'); }
+        if (name === 'grade') gradeGroup.classList.remove('err');
+        if (name === 'skills') renderFollowups();
+        updateProgress();
+      });
+
+      // ── 清空 / 恢复草稿 ──
+      root.querySelector('#clearBtn').addEventListener('click', () => {
+        schoolInput.value = ''; majorInput.value = '';
+        form.querySelectorAll('.chip-opt.on').forEach((b) => b.classList.remove('on'));
+        customSkills = [];
+        renderCustom();
+        renderFollowups();
+        schoolGroup.classList.remove('err'); majorGroup.classList.remove('err'); gradeGroup.classList.remove('err');
+        updateProgress();
+        toast('已清空');
+      });
+      root.querySelector('#draftBtn').addEventListener('click', () => {
+        const d = store.profile;
+        if (!d || !(d.school || d.major || d.grade)) { toast('还没有可恢复的草稿', 'err'); return; }
+        schoolInput.value = d.school || '';
+        majorInput.value = d.major || '';
+        setChips('grade', [d.grade]);
+        setChips('skills', d.skills || []);
+        setChips('goals', d.goals || []);
+        setChips('interests', d.interests || []);
+        customSkills = d.customSkills || [];
+        renderCustom();
+        renderFollowups();
+        updateProgress();
+        toast('已恢复草稿');
+      });
+
+      // ── 提交 ──
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const school = schoolInput.value.trim();
+        const major = majorInput.value.trim();
+        const grade = selectedOf('grade')[0] || '';
+        const skills = selectedOf('skills').concat(customSkills);
+        const goals = selectedOf('goals');
+        const interests = selectedOf('interests');
+        const followupData = {};
+        form.querySelectorAll('[data-group^="fu:"]').forEach((g) => {
+          const skill = g.dataset.group.slice(3);
+          const vals = Array.from(g.querySelectorAll('.chip-opt.on')).map((b) => b.dataset.value);
+          if (vals.length) followupData[skill] = vals;
+        });
+
+        schoolGroup.classList.toggle('err', !school);
+        majorGroup.classList.toggle('err', !major);
+        gradeGroup.classList.toggle('err', !grade);
+        if (!school || !major || !grade) {
+          toast('还有必填项没填（学校 / 专业 / 年级）', 'err');
+          const firstErr = form.querySelector('.form-group.err');
+          if (firstErr) firstErr.scrollIntoView({ block: 'center', behavior: 'smooth' });
+          return;
+        }
+        store.setProfile({ school, major, grade, skills, goals, interests, customSkills, followups: followupData });
+        toast('画像已保存，AI 开始调研…');
+        go('/match');
+      });
+
+      renderCustom();
+      renderFollowups();
+      updateProgress();
+    },
+  };
+}

@@ -1,0 +1,2 @@
+# 开发/测试依赖（运行 `pip install -r requirements-dev.txt` 即可跑测试）
+pytest>=8.0

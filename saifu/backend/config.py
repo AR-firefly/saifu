@@ -7,11 +7,16 @@ from dotenv import load_dotenv
 load_dotenv()  # 从 .env 文件加载环境变量（本地开发用）
 
 # ── LLM API 配置（通用，支持 DeepSeek / 豆包 / 通义千问 等 OpenAI 兼容平台）──
-LLM_API_KEY = os.environ.get("LLM_API_KEY") or os.environ.get("DEEPSEEK_API_KEY")
+# 注：原实现缺 Key 时 import 即抛 RuntimeError，导致整个后端（含 /api/health、
+# 离线测试）都起不来。改为：缺 Key 只告警、置空，AI 调用时才报错。
+LLM_API_KEY = os.environ.get("LLM_API_KEY") or os.environ.get("DEEPSEEK_API_KEY") or ""
+LLM_CONFIGURED = bool(LLM_API_KEY)
 if not LLM_API_KEY:
-    raise RuntimeError(
-        "请在环境变量中设置 LLM_API_KEY 或 DEEPSEEK_API_KEY。\n"
-        "支持平台：DeepSeek (api.deepseek.com)、豆包 (ark.cn-beijing.volces.com) 等"
+    import warnings
+    warnings.warn(
+        "未检测到 LLM_API_KEY / DEEPSEEK_API_KEY，AI 功能将不可用。"
+        "可在 backend/.env 中配置（支持 DeepSeek / 豆包 / OpenAI 兼容平台）。",
+        stacklevel=1,
     )
 
 LLM_BASE_URL = os.environ.get("LLM_BASE_URL", "https://api.deepseek.com/v1")
@@ -36,3 +41,6 @@ ADMIN_HASH = os.environ.get(
     "ADMIN_HASH",
 )  # SHA256(管理员密码)，必须通过环境变量设置（Render/本地.env）
 ADMIN_SESSION_SECRET = os.environ.get("ADMIN_SESSION_SECRET") or LLM_API_KEY or (ADMIN_HASH or "")
+
+# ── 存储配置 ──
+SAIFU_DB_PATH = os.environ.get("SAIFU_DB_PATH", "")  # 空则用 storage.py 的默认路径
