@@ -47,7 +47,6 @@ export function competitionCard(c, opt = {}) {
     <span class="comp-idx">${esc(String(c.id).padStart(2, '0'))}</span>
   </div>
   ${alt ? `<div class="comp-alt">🏷️ 简称：${esc(alt)}</div>` : ''}
-  <div class="comp-meta"><span class="k">📅 举办时间</span><span class="v">${esc(c.timing || '待补')}</span></div>
   <div class="comp-chips">${chips}</div>
   <div class="comp-actions">
     <button class="btn btn-ghost btn-sm" type="button" data-action="detail" data-id="${esc(c.id)}">👁️ 查看详情</button>

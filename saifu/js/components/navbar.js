@@ -1,4 +1,5 @@
-/** navbar.js — 顶部 7 项导航（logo · 首页 · 填写画像 · 竞赛面板 · 我的竞赛规划 · 系统设置 · 登录/注册） */
+/** navbar.js — 顶部导航（logo · 首页 · 填写画像 · 竞赛面板 · 我的竞赛规划 · 系统设置 · 登录/注册）
+ *  桌面端横向胶囊；移动端（≤720px）收进汉堡菜单，点开下拉列出全部项。 */
 
 import { store } from '../store.js';
 
@@ -16,12 +17,21 @@ export function renderNav(activeKey) {
     return `<a class="nav-link${on}" href="${it.href}">${it.label}</a>`;
   }).join('');
 
+  // 桌面端右侧：登录/注册 或 用户名+退出
   const right = store.isLoggedIn
     ? `<div class="nav-user">
          <span class="who">${esc(store.user?.username || '已登录')}</span>
          <button class="nav-logout" type="button" data-action="logout">退出</button>
        </div>`
-    : `<a class="nav-link${activeKey === 'login' ? ' on' : ''}" href="#/login">登录 / 注册</a>`;
+    : `<a class="nav-link nav-login${activeKey === 'login' ? ' on' : ''}" href="#/login">登录 / 注册</a>`;
+
+  // 移动端汉堡菜单里的账号区
+  const menuAuth = store.isLoggedIn
+    ? `<div class="nav-menu-auth">
+         <span class="who">${esc(store.user?.username || '已登录')}</span>
+         <button class="nav-logout" type="button" data-action="logout">退出登录</button>
+       </div>`
+    : `<a class="nav-menu-login" href="#/login">登录 / 注册</a>`;
 
   return `<nav class="nav">
   <div class="nav-inner">
@@ -31,17 +41,43 @@ export function renderNav(activeKey) {
     </a>
     <div class="nav-links">${links}</div>
     ${right}
+    <button class="nav-burger" type="button" data-action="menu" aria-label="菜单" aria-expanded="false">
+      <span></span><span></span><span></span>
+    </button>
+  </div>
+  <div class="nav-menu">
+    ${links}
+    ${menuAuth}
   </div>
 </nav>`;
 }
 
 export function bindNav(root) {
   root.addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-action="logout"]');
-    if (!btn) return;
-    e.preventDefault();
-    store.signOut();
-    location.hash = '#/';
+    const logout = e.target.closest('[data-action="logout"]');
+    if (logout) {
+      e.preventDefault();
+      store.signOut();
+      location.hash = '#/';
+      return;
+    }
+
+    const burger = e.target.closest('[data-action="menu"]');
+    if (burger) {
+      const menu = root.querySelector('.nav-menu');
+      const open = menu.classList.toggle('open');
+      burger.classList.toggle('open', open);
+      burger.setAttribute('aria-expanded', open ? 'true' : 'false');
+      return;
+    }
+
+    // 点击菜单里的链接后关闭菜单（切页时导航会重渲染，这里兜底“点当前页”的情况）
+    if (e.target.closest('.nav-menu .nav-link, .nav-menu-login')) {
+      root.querySelector('.nav-menu')?.classList.remove('open');
+      const b = root.querySelector('.nav-burger');
+      b?.classList.remove('open');
+      b?.setAttribute('aria-expanded', 'false');
+    }
   });
 }
 

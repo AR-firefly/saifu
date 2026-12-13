@@ -58,7 +58,7 @@
 /* ── 竞赛卡片网格 ── */
 .comp-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(330px, 100%), 1fr));
   gap: 16px;
 }
 
@@ -645,7 +645,17 @@
 @media (max-width: 640px) {
   .page { padding: 20px 14px 60px; }
   .nav-inner { padding: 0 12px; }
-  .comp-grid { grid-template-columns: 1fr; }
+  .comp-grid { grid-template-columns: 1fr; gap: 10px; }
+  .comp-card { padding: 12px 14px 11px; gap: 6px; }
+  .comp-title { font-size: 15px; line-height: 1.4; }
+  .comp-idx { height: 22px; min-width: 24px; }
+  .comp-alt { font-size: 11px; }
+  .comp-meta { font-size: 12px; gap: 6px; }
+  .comp-chips { gap: 5px; }
+  .comp-actions { padding-top: 9px; gap: 6px; }
+  .comp-actions .btn { padding: 6px 9px; font-size: 12px; }
+  .page-head p { font-size: 13px; }
+  .data-note { font-size: 11px; padding: 9px 12px; line-height: 1.6; }
   .entry-card { padding: 20px 18px; }
   .mode-selector { gap: 8px; }
   .mode-btn { padding: 14px 10px; }
