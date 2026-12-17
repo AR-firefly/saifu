@@ -6,7 +6,6 @@ from fastapi import FastAPI, Request, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel
-from typing import Optional
 import os
 import asyncio
 import uuid
@@ -23,6 +22,8 @@ from services.research import run_research
 from services.ai_client import ServerAPIExhausted
 from services.budget import get_budget_status, is_bankrupt, call_ctx_type, call_ctx_admin, get_analytics
 from services.ics_export import competitions_to_events, build_ics
+from services.planning import PlanGenerationError, generate_plan, get_competition
+from services.schemas import ImportResearchInput, PlanInput, ProfileInput, TargetResearchInput
 from storage import get_storage
 
 app = FastAPI(title="赛赋 SaiFu - 智能竞赛匹配平台", version="1.0.0")
@@ -144,68 +145,6 @@ def _clear_admin_login_failures(request: Request):
 def _get_queue_position(task_id: str) -> int:
     """计算某任务前面还有几个排队的。"""
     return _storage.get_queue_position(task_id)
-
-
-class ProfileInput(BaseModel):
-    """用户画像输入 — 所有字段可选，缺的自动用默认值。"""
-    school: Optional[str] = ""
-    major: Optional[str] = ""
-    grade: Optional[str] = ""
-    interests: Optional[str] = ""
-    skills: Optional[str] = ""
-    tech_directions: Optional[list] = []
-    tools: Optional[list] = []
-    other_skills: Optional[str] = ""
-    goals: Optional[list] = []
-    time_commitment: Optional[str] = ""
-    available_months: Optional[str] = ""
-    summer_winter: Optional[str] = ""
-    preference: Optional[str] = ""
-    team_preference: Optional[str] = ""
-    preferred_duration: Optional[str] = ""
-    preferred_format: Optional[str] = ""
-    fee_budget: Optional[str] = ""
-    language_pref: Optional[str] = ""
-    has_advisor: Optional[str] = ""
-    can_cross_school: Optional[str] = ""
-    avoid_types: Optional[str] = ""
-    past_highest_award: Optional[str] = ""
-    representative_projects: Optional[list] = []
-    has_portfolio: Optional[bool] = False
-    portfolio_link: Optional[str] = ""
-    has_lab: Optional[bool] = False
-    join_school_team: Optional[bool] = False
-    need_teammate: Optional[bool] = False
-    min_award: Optional[str] = ""
-    ideal_goal: Optional[str] = ""
-    strategy: Optional[str] = ""
-    # 可选：用户自己的 API Key（存在浏览器 localStorage，不落盘）
-    user_api_key: Optional[str] = ""
-    # 可选：用户指定的 API Base URL 和模型（支持 OpenAI / 豆包 等）
-    user_api_base_url: Optional[str] = ""
-    user_api_model: Optional[str] = ""
-
-
-class ImportResearchInput(BaseModel):
-    """导入用户报告 + 触发调研的请求体。"""
-    user_data: dict  # 从报告文本解析出的所有字段
-
-
-class TargetResearchInput(BaseModel):
-    """定向调研（知道比赛名称）请求体。"""
-    school: str = ""
-    major: str = ""
-    grade: str = ""
-    competition_name: str = ""  # 用户指定的比赛名称
-    skills: str = ""
-    major_category: str = ""
-    goals: list = []
-    time_commitment: str = ""
-    alias: str = ""
-    # 可选：用户自己的 API Key
-    user_api_key: Optional[str] = ""
-    user_api_base_url: Optional[str] = ""
-    user_api_model: Optional[str] = ""
 
 
 class AdminLoginInput(BaseModel):
@@ -674,6 +613,30 @@ class IcsExportInput(BaseModel):
     """日历导出请求体：直接传前端已拿到的匹配结果。"""
     competitions: list = []
     remind_days: int = 7
+
+
+@app.post("/api/plan")
+async def create_plan(body: PlanInput, request: Request):
+    """按 competitionId 生成竞赛规划（正式模式调用 DeepSeek，演示模式用本地素材）。"""
+    await _require_public_or_admin(request)
+    competition = get_competition(body.competitionId)
+    if not competition:
+        raise HTTPException(status_code=404, detail="竞赛不存在")
+
+    call_ctx_type.set("plan")
+    call_ctx_admin.set(_is_admin_request(request))
+    try:
+        plan = await asyncio.to_thread(generate_plan, competition)
+    except PlanGenerationError as exc:
+        raise HTTPException(status_code=502, detail=str(exc) or "规划生成失败，请稍后重试")
+    return {
+        "success": True,
+        "plan": {
+            "competitionId": competition.get("id"),
+            "name": competition.get("name", ""),
+            **plan,
+        },
+    }
 
 
 @app.post("/api/export/ics")

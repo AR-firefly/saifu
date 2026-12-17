@@ -1,5 +1,5 @@
 """
-Pydantic 校验模型 —— 对 LLM 返回的竞赛条目做字段级验收。
+Pydantic 校验模型 —— 画像入参校验 + 对 LLM 返回的竞赛条目做字段级验收。
 
 原问题：
   1. call_deepseek_json 用正则拼凑坏掉的 JSON，缺字段就静默变成 []，前端就显示空白；
@@ -10,7 +10,176 @@ Pydantic 校验模型 —— 对 LLM 返回的竞赛条目做字段级验收。
 """
 from typing import Any, Optional
 
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
+
+
+def _join_profile_text(value: Any) -> Any:
+    """把多选数组归一成匹配引擎使用的文本；非数组原样交给 Pydantic 校验。"""
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value.strip()
+    if isinstance(value, (list, tuple)):
+        parts = []
+        for item in value:
+            if item is None:
+                continue
+            text = str(item).strip()
+            if text:
+                parts.append(text)
+        return "、".join(parts)
+    return value
+
+
+def _normalize_goal_values(value: Any) -> Any:
+    """把参赛目标归一成去空白的字符串列表；非法类型留给 Pydantic 报错。"""
+    if value is None:
+        return []
+    if isinstance(value, str):
+        text = value.strip()
+        return [text] if text else []
+    if isinstance(value, (list, tuple)):
+        out = []
+        for item in value:
+            if item is None:
+                continue
+            text = str(item).strip()
+            if text:
+                out.append(text)
+        return out
+    return value
+
+
+def normalize_profile_fields(data: Any) -> Any:
+    """把简化画像字段映射为旧接口内部使用的 goals/interests/skills 形式。
+
+    规范字段存在时优先；保留原始字典的其他键，返回浅拷贝，不修改调用方数据。
+    """
+    if not isinstance(data, dict):
+        return data
+    out = dict(data)
+    if "goal" in data:
+        out["goals"] = _normalize_goal_values(data.get("goal"))
+    elif "goals" in data:
+        out["goals"] = _normalize_goal_values(data.get("goals"))
+    if "interest" in data:
+        out["interests"] = _join_profile_text(data.get("interest"))
+    elif "interests" in data:
+        out["interests"] = _join_profile_text(data.get("interests"))
+    if "skills" in data:
+        out["skills"] = _join_profile_text(data.get("skills"))
+    if "core_skills" in data:
+        out["core_skills"] = _join_profile_text(data.get("core_skills"))
+    return out
+
+
+class ProfileInput(BaseModel):
+    """画像入参：规范字段为 school/major/grade/skills/goal/interest，兼容旧字段。
+
+    规范字段见任务书；旧的 goals/interests 仍可提交，规范字段存在时优先。
+    归一化后仍落入既有内部字段，匹配引擎与 prompt 无需改动。
+    """
+
+    school: Optional[str] = ""
+    major: Optional[str] = ""
+    grade: Optional[str] = ""
+    interests: Optional[str] = Field(
+        default="", validation_alias=AliasChoices("interest", "interests")
+    )
+    skills: Optional[str] = ""
+    tech_directions: Optional[list] = []
+    tools: Optional[list] = []
+    other_skills: Optional[str] = ""
+    goals: Optional[list] = Field(
+        default_factory=list, validation_alias=AliasChoices("goal", "goals")
+    )
+    time_commitment: Optional[str] = ""
+    available_months: Optional[str] = ""
+    summer_winter: Optional[str] = ""
+    preference: Optional[str] = ""
+    team_preference: Optional[str] = ""
+    preferred_duration: Optional[str] = ""
+    preferred_format: Optional[str] = ""
+    fee_budget: Optional[str] = ""
+    language_pref: Optional[str] = ""
+    has_advisor: Optional[str] = ""
+    can_cross_school: Optional[str] = ""
+    avoid_types: Optional[str] = ""
+    past_highest_award: Optional[str] = ""
+    representative_projects: Optional[list] = []
+    has_portfolio: Optional[bool] = False
+    portfolio_link: Optional[str] = ""
+    has_lab: Optional[bool] = False
+    join_school_team: Optional[bool] = False
+    need_teammate: Optional[bool] = False
+    min_award: Optional[str] = ""
+    ideal_goal: Optional[str] = ""
+    strategy: Optional[str] = ""
+    # 可选：用户自己的 API Key（存在浏览器 localStorage，不落盘）
+    user_api_key: Optional[str] = ""
+    # 可选：用户指定的 API Base URL 和模型（支持 OpenAI / 豆包 等）
+    user_api_base_url: Optional[str] = ""
+    user_api_model: Optional[str] = ""
+
+    @field_validator("skills", "interests", mode="before")
+    @classmethod
+    def _coerce_profile_text(cls, value: Any) -> Any:
+        return _join_profile_text(value)
+
+    @field_validator("goals", mode="before")
+    @classmethod
+    def _coerce_goals(cls, value: Any) -> Any:
+        return _normalize_goal_values(value)
+
+
+class PlanInput(BaseModel):
+    """生成竞赛规划的请求体：只接收任务书约定的 competitionId。"""
+
+    competitionId: str | int
+
+
+class ImportResearchInput(BaseModel):
+    """导入用户报告 + 触发调研的请求体。"""
+
+    user_data: dict
+
+    @field_validator("user_data", mode="before")
+    @classmethod
+    def _normalize_user_data(cls, value: Any) -> Any:
+        return normalize_profile_fields(value)
+
+
+class TargetResearchInput(BaseModel):
+    """定向调研（知道比赛名称）请求体；画像六字段与 /api/match 同名。"""
+
+    school: str = ""
+    major: str = ""
+    grade: str = ""
+    competition_name: str = ""  # 用户指定的比赛名称
+    skills: Optional[str] = ""
+    major_category: str = ""
+    goals: Optional[list] = Field(
+        default_factory=list, validation_alias=AliasChoices("goal", "goals")
+    )
+    interests: Optional[str] = Field(
+        default="", validation_alias=AliasChoices("interest", "interests")
+    )
+    time_commitment: str = ""
+    alias: str = ""
+    # 可选：用户自己的 API Key
+    user_api_key: Optional[str] = ""
+    user_api_base_url: Optional[str] = ""
+    user_api_model: Optional[str] = ""
+
+    @field_validator("skills", "interests", mode="before")
+    @classmethod
+    def _coerce_text(cls, value: Any) -> Any:
+        return _join_profile_text(value)
+
+    @field_validator("goals", mode="before")
+    @classmethod
+    def _coerce_goals(cls, value: Any) -> Any:
+        return _normalize_goal_values(value)
 
 
 def _coerce_score(v: Any) -> int:
