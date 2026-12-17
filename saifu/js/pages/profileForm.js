@@ -11,6 +11,7 @@ import { go } from '../router.js';
 import { toast } from '../components/toast.js';
 import { SCHOOLS } from '../data/schools.js';
 import { get, put } from '../api/client.js';
+import { submitMatch } from '../api/match.js';
 
 const GRADES = ['大一', '大二', '大三', '大四', '研一', '研二', '研三'];
 const SKILLS = [
@@ -46,6 +47,7 @@ function chipGroup(name, options, selected, single) {
 }
 
 let customSkills = [];
+let submitting = false; // 模块级：store.setProfile 会同步重渲染，提交锁要跨渲染保留
 
 export default function profileForm() {
   const p = store.profile || {};
@@ -323,7 +325,13 @@ export default function profileForm() {
       });
 
       // ── 提交 ──
-      let submitting = false;
+      function setSubmittingView(busy) {
+        const btn = root.querySelector('#profileForm .btn-primary');
+        if (!btn) return;
+        btn.disabled = busy;
+        btn.textContent = busy ? '正在提交…' : '🔍 开始调研 →';
+      }
+
       form.addEventListener('submit', async (e) => {
         e.preventDefault();
         if (submitting) return;
@@ -351,13 +359,12 @@ export default function profileForm() {
         }
 
         const profileData = { school, major, grade, skills, goals, interests, customSkills, followups: followupData };
-        store.setProfile(profileData); // 本地先存一份，云端失败也有草稿
-
-        const submitBtn = form.querySelector('.btn-primary');
         submitting = true;
-        if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = '保存中…'; }
+        setSubmittingView(true);
 
         try {
+          store.setProfile(profileData); // 本地先存一份，云端失败也有草稿
+          setSubmittingView(true); // setProfile 会重渲染页面，给新的提交按钮恢复禁用态
           if (store.isLoggedIn) {
             const res = await put('/api/profile', { profile: profileData });
             if (res.ok) {
@@ -368,10 +375,16 @@ export default function profileForm() {
           } else {
             toast('画像已保存（未登录，仅保存在本机）');
           }
-          go('/match');
+
+          const matchRes = await submitMatch(profileData);
+          if (!matchRes.ok || !matchRes.data?.task_id) {
+            toast('提交调研失败：' + (matchRes.error || '没有拿到任务编号'), 'err');
+            return;
+          }
+          go('/match', { task_id: matchRes.data.task_id });
         } finally {
           submitting = false;
-          if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = '🔍 开始调研 →'; }
+          setSubmittingView(false);
         }
       });
 

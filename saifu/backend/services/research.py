@@ -8,6 +8,7 @@ from services.knowledge_base import (
     get_benefit_text, get_pitfall_text, classify_competition,
     TIPS, MYTHS,
 )
+from services.schemas import normalize_profile_fields
 
 
 def _build_research_prompt(user_data: dict) -> str:
@@ -21,6 +22,7 @@ def _build_research_prompt(user_data: dict) -> str:
     grade = user_data.get("grade", "未知")
     interests = user_data.get("interests", "未指定")
     goals = user_data.get("goals", "未指定")
+    goals_text = "、".join(str(g) for g in goals) if isinstance(goals, list) else str(goals)
     skills = user_data.get("core_skills") or user_data.get("skills", "未指定")
     skill_domains = user_data.get("skill_domains", "未指定")
     tools = user_data.get("tools", "未指定")
@@ -60,7 +62,7 @@ def _build_research_prompt(user_data: dict) -> str:
 年级：{grade}
 专业大类：{major_category}
 兴趣领域：{interests}
-参赛目标：{goals}
+参赛目标：{goals_text}
 核心技能：{skills}
 技能领域：{skill_domains}
 常用工具/软件：{tools}
@@ -204,6 +206,7 @@ def run_research(user_data: dict, api_key: str | dict | None = None) -> dict:
     Returns:
         dict: 调研结果，含 recommendations / advice / risks / summary
     """
+    user_data = normalize_profile_fields(user_data)
     import json
     import re
 
@@ -394,6 +397,7 @@ def run_targeted_research(profile: dict, api_key: str | dict | None = None) -> d
     Returns:
         dict: 含 recommendations / advice / risks / summary
     """
+    profile = normalize_profile_fields(profile)
     import json
     import re
 
@@ -402,6 +406,7 @@ def run_targeted_research(profile: dict, api_key: str | dict | None = None) -> d
     major = profile.get("major", "未知")
     grade = profile.get("grade", "未知")
     skills = profile.get("skills", "未填写")
+    interests = profile.get("interests", "未指定")
     major_category = profile.get("major_category", "未指定")
     goals = profile.get("goals", [])
     goals_str = ", ".join(goals) if goals else "未指定"
@@ -436,6 +441,7 @@ def run_targeted_research(profile: dict, api_key: str | dict | None = None) -> d
 年级：{grade}
 专业大类：{major_category}
 核心技能：{skills}
+兴趣领域：{interests}
 参赛目标：{goals_str}
 每周可投入时间：{time_commitment}
 想了解的比赛：{competition_name}
