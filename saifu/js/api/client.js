@@ -11,10 +11,10 @@ export const API_BASE = IS_LOCAL
   ? (localStorage.getItem('saifu_api_base') || 'http://127.0.0.1:8010')
   : 'https://saifu-backend-pk86.onrender.com';
 
-/** Java 后端（登录/注册/画像云存储）。线上地址部署阶段补。 */
+/** Java 后端（登录/注册/画像云存储）。线上走 Render 的 Java 服务 */
 export const JAVA_API_BASE = IS_LOCAL
   ? (localStorage.getItem('saifu_java_api_base') || 'http://127.0.0.1:8080')
-  : 'http://127.0.0.1:8080'; // TODO: 部署后替换为 Java 后端线上地址
+  : 'https://saifu-java.onrender.com';
 
 /** 按路径分流：登录/注册/画像走 Java，其余走 Python */
 function baseFor(path) {
