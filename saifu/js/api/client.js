@@ -11,6 +11,19 @@ export const API_BASE = IS_LOCAL
   ? (localStorage.getItem('saifu_api_base') || 'http://127.0.0.1:8010')
   : 'https://saifu-backend-pk86.onrender.com';
 
+/** Java 后端（登录/注册/画像云存储）。线上地址部署阶段补。 */
+export const JAVA_API_BASE = IS_LOCAL
+  ? (localStorage.getItem('saifu_java_api_base') || 'http://127.0.0.1:8080')
+  : 'http://127.0.0.1:8080'; // TODO: 部署后替换为 Java 后端线上地址
+
+/** 按路径分流：登录/注册/画像走 Java，其余走 Python */
+function baseFor(path) {
+  if (path.startsWith('/api/auth/') || path.startsWith('/api/profile')) {
+    return JAVA_API_BASE;
+  }
+  return API_BASE;
+}
+
 const TIMEOUT = 60000;
 
 /**
@@ -32,7 +45,7 @@ export async function request(path, opts = {}) {
   const timer = setTimeout(() => ctrl.abort(), timeout);
 
   try {
-    const resp = await fetch(API_BASE + path, {
+    const resp = await fetch(baseFor(path) + path, {
       method,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),

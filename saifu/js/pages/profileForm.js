@@ -10,6 +10,7 @@ import { store } from '../store.js';
 import { go } from '../router.js';
 import { toast } from '../components/toast.js';
 import { SCHOOLS } from '../data/schools.js';
+import { get, put } from '../api/client.js';
 
 const GRADES = ['大一', '大二', '大三', '大四', '研一', '研二', '研三'];
 const SKILLS = [
@@ -322,8 +323,10 @@ export default function profileForm() {
       });
 
       // ── 提交 ──
-      form.addEventListener('submit', (e) => {
+      let submitting = false;
+      form.addEventListener('submit', async (e) => {
         e.preventDefault();
+        if (submitting) return;
         const school = schoolInput.value.trim();
         const major = majorInput.value.trim();
         const grade = selectedOf('grade')[0] || '';
@@ -346,14 +349,59 @@ export default function profileForm() {
           if (firstErr) firstErr.scrollIntoView({ block: 'center', behavior: 'smooth' });
           return;
         }
-        store.setProfile({ school, major, grade, skills, goals, interests, customSkills, followups: followupData });
-        toast('画像已保存，AI 开始调研…');
-        go('/match');
+
+        const profileData = { school, major, grade, skills, goals, interests, customSkills, followups: followupData };
+        store.setProfile(profileData); // 本地先存一份，云端失败也有草稿
+
+        const submitBtn = form.querySelector('.btn-primary');
+        submitting = true;
+        if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = '保存中…'; }
+
+        try {
+          if (store.isLoggedIn) {
+            const res = await put('/api/profile', { profile: profileData });
+            if (res.ok) {
+              toast('画像已保存到云端，AI 开始调研…');
+            } else {
+              toast('已保存到本机，但云端同步失败：' + res.error, 'err');
+            }
+          } else {
+            toast('画像已保存（未登录，仅保存在本机）');
+          }
+          go('/match');
+        } finally {
+          submitting = false;
+          if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = '🔍 开始调研 →'; }
+        }
       });
 
       renderCustom();
       renderFollowups();
       updateProgress();
+
+      // ── 登录态下从云端拉画像（换电脑登录画像不丢）──
+      async function loadCloudProfile() {
+        if (!store.isLoggedIn) return;
+        // 本地已有画像就不再拉云端：登录/上次同步已写入 store，
+        // 若此时再 setProfile 会触发 emit→render→loadCloudProfile 无限重渲染。
+        if (store.profile && typeof store.profile === 'object' && Object.keys(store.profile).length) return;
+        const res = await get('/api/profile');
+        if (!res.ok) return;
+        const cp = res.data && res.data.profile;
+        if (!cp || typeof cp !== 'object') return;
+        schoolInput.value = cp.school || '';
+        majorInput.value = cp.major || '';
+        setChips('grade', [cp.grade]);
+        setChips('skills', cp.skills || []);
+        setChips('goals', cp.goals || []);
+        setChips('interests', cp.interests || []);
+        customSkills = cp.customSkills || [];
+        store.setProfile(cp);
+        renderCustom();
+        renderFollowups();
+        updateProgress();
+      }
+      loadCloudProfile();
     },
   };
 }

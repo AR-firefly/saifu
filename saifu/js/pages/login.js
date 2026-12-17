@@ -7,6 +7,7 @@
 
 import { store } from '../store.js';
 import { toast } from '../components/toast.js';
+import { get, post } from '../api/client.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (m) =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
@@ -82,13 +83,70 @@ export default function login(ctx) {
       root.querySelectorAll('[data-switch]').forEach((a) =>
         a.addEventListener('click', () => switchTab(a.dataset.switch)));
 
-      loginForm.addEventListener('submit', (e) => {
+      // 提交按钮 loading 态，防止连点重复提交
+      function setLoading(form, loading) {
+        const btn = form.querySelector('.auth-submit');
+        if (!btn) return;
+        btn.disabled = loading;
+        btn.textContent = loading ? '请稍候…' : (form.id === 'loginForm' ? '登录' : '注册');
+      }
+
+      // 登录后异步拉云端画像填充 store（失败不阻塞；进画像页还会再拉一次）
+      async function loadProfileIntoStore() {
+        const res = await get('/api/profile');
+        if (res.ok && res.data && res.data.profile) {
+          store.setProfile(res.data.profile);
+        }
+      }
+
+      loginForm.addEventListener('submit', async (e) => {
         e.preventDefault();
-        toast('账号体系第 3 周接后端，先点「演示进入」体验', 'info');
+        const username = loginForm.querySelector('#loginUser').value.trim();
+        const password = loginForm.querySelector('#loginPass').value;
+        if (!username) { toast('请输入用户名', 'err'); return; }
+        if (!password) { toast('请输入密码', 'err'); return; }
+
+        setLoading(loginForm, true);
+        try {
+          const res = await post('/api/auth/login', { username, password }, { auth: false });
+          if (res.ok && res.data && res.data.success) {
+            store.signIn(res.data.token, { username: res.data.username });
+            loadProfileIntoStore();
+            toast('登录成功');
+            location.hash = next;
+          } else {
+            toast(res.error || '登录失败', 'err');
+          }
+        } finally {
+          setLoading(loginForm, false);
+        }
       });
-      registerForm.addEventListener('submit', (e) => {
+
+      registerForm.addEventListener('submit', async (e) => {
         e.preventDefault();
-        toast('账号体系第 3 周接后端，先点「演示进入」体验', 'info');
+        const username = registerForm.querySelector('#regUser').value.trim();
+        const password = registerForm.querySelector('#regPass').value;
+        const password2 = registerForm.querySelector('#regPass2').value;
+        const email = registerForm.querySelector('#regEmail').value.trim();
+
+        if (!username) { toast('请输入用户名', 'err'); return; }
+        if (password.length < 6) { toast('密码至少 6 位', 'err'); return; }
+        if (password !== password2) { toast('两次输入的密码不一致', 'err'); return; }
+
+        setLoading(registerForm, true);
+        try {
+          const res = await post('/api/auth/register', { username, password, email: email || null }, { auth: false });
+          if (res.ok && res.data && res.data.success) {
+            store.signIn(res.data.token, { username: res.data.username });
+            loadProfileIntoStore();
+            toast('注册成功，已自动登录');
+            location.hash = next;
+          } else {
+            toast(res.error || '注册失败', 'err');
+          }
+        } finally {
+          setLoading(registerForm, false);
+        }
       });
 
       root.querySelector('#demoEnter').addEventListener('click', () => {

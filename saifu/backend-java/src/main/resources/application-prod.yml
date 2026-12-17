@@ -1,0 +1,29 @@
+# ============================================================
+# 线上 profile（Render 部署用）：启动时加 --spring.profiles.active=prod
+# 数据库连接串 / 账号 / 密码 / JWT 密钥全部从环境变量注入，本文件不含任何明文密钥。
+# ============================================================
+
+server:
+  # Render Web Service 会注入 PORT 环境变量（默认 10000），应用必须监听它；
+  # 本地跑 prod profile 时回落 8080。
+  port: ${PORT:8080}
+
+spring:
+  datasource:
+    # 线上数据库：Render 免费层 PostgreSQL（端口 5432，强制 SSL）。
+    # DB_URL 示例（把 Render 给的连接串前缀换成 jdbc:，末尾带 sslmode=require）：
+    #   DB_URL=jdbc:postgresql://<pg-host>:5432/<dbname>?sslmode=require
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+    driver-class-name: org.postgresql.Driver
+  jpa:
+    hibernate:
+      # demo 阶段交给 JPA 自动建表，最省事；方言由 Hibernate 根据连接自动检测。
+      ddl-auto: update
+    open-in-view: false
+
+jwt:
+  # 线上强制显式设置（无默认值），避免拿本地默认密钥上线
+  secret: ${JWT_SECRET}
+  expire-hours: 168

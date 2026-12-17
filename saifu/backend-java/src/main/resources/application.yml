@@ -1,0 +1,21 @@
+server:
+  port: 8080
+
+spring:
+  datasource:
+    # 本地 MySQL 8.0。账号密码用环境变量占位，默认 root/root 仅开发用，上线放环境变量不进 Git。
+    url: jdbc:mysql://localhost:3306/saifu?useSSL=false&serverTimezone=Asia/Shanghai&characterEncoding=utf8&allowPublicKeyRetrieval=true
+    username: ${DB_USERNAME:root}
+    password: ${DB_PASSWORD:root}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+  jpa:
+    hibernate:
+      # 表交给 JPA 自动建/更新；db/init.sql 只留档、不手动执行。
+      ddl-auto: update
+    open-in-view: false
+
+jwt:
+  # HS256 要求密钥 >= 32 字节/字符，否则启动抛 WeakKeyException。
+  # 本地用默认值；线上（Render）通过环境变量 JWT_SECRET 注入，不进 Git。
+  secret: ${JWT_SECRET:saifu-jwt-secret-key-please-change-me-0123456789abcdef}
+  expire-hours: 168

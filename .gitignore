@@ -59,6 +59,10 @@ __pycache__/
 *.pyc
 *.pyo
 
+# Java / Maven
+target/
+*.class
+
 # Node
 node_modules/
 
