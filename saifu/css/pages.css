@@ -881,9 +881,7 @@
 .match-history-row { display: flex; flex-wrap: wrap; gap: 8px 20px; justify-content: space-between; padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--r); color: var(--ink); text-decoration: none; }
 .match-history-row:hover { border-color: var(--brand); }
 .match-history-row span { color: var(--ink-3); }
-.match-progress { margin: 16px 0; padding: 16px; border: 1px solid var(--border); border-radius: var(--r); }
-.match-progress h2 { margin: 0 0 8px; }
-.match-progress ol { max-height: 200px; overflow-y: auto; margin: 0; padding: 0 12px 0 24px; }
-.match-progress li { padding: 7px 0; overflow-wrap: anywhere; }
+.match-progress { width: min(100%, 36rem); max-height: 160px; overflow-y: auto; margin: 0; padding: 0 8px 0 24px; font-size: var(--fs-sm); }
+.match-progress li { padding: 4px 0; overflow-wrap: anywhere; }
 .match-progress time { margin-right: 10px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .nav-match-status { margin-left: 4px; font-size: .7em; color: var(--brand); }

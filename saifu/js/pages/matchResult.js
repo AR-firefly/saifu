@@ -93,13 +93,9 @@ export default function matchResult(ctx = {}) {
   <div class="match-loading" id="matchLoading">
     <div class="spinner"></div>
     <p id="matchStatus">任务已提交，正在等待调研结果…</p>
+    <ol class="match-progress" id="matchTimeline" role="log" aria-label="调研进度" aria-live="polite" aria-relevant="additions" tabindex="0" hidden></ol>
     <button class="btn btn-ghost" id="backgroundMatch" type="button">后台继续</button>
   </div>
-
-  <section class="match-progress" id="matchProgress" hidden>
-    <h2 id="matchProgressTitle">实时调研日志</h2>
-    <ol id="matchTimeline" role="log" aria-labelledby="matchProgressTitle" aria-live="polite" aria-relevant="additions" tabindex="0"></ol>
-  </section>
 
   <div class="match-error" id="matchError" hidden>
     <div class="empty">
@@ -119,7 +115,6 @@ export default function matchResult(ctx = {}) {
       const errorBox = root.querySelector('#matchError');
       const resultBox = root.querySelector('#matchResult');
       const retryBtn = root.querySelector('#retryBtn');
-      const progress = root.querySelector('#matchProgress');
       const timeline = root.querySelector('#matchTimeline');
       const profileSummary = root.querySelector('#matchProfileSummary');
       let snapshot = profile;
@@ -134,10 +129,11 @@ export default function matchResult(ctx = {}) {
           snapshot = task.profile;
           profileSummary.textContent = [snapshot.school, snapshot.major, snapshot.grade].filter(Boolean).join(' · ');
         }
+        if (task.status !== 'queued' && task.status !== 'processing') return;
         const stages = task.progress || [];
         if (stages.length <= stageCount) return;
         const following = timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight < 32;
-        progress.hidden = false;
+        timeline.hidden = false;
         const additions = stages.slice(stageCount).map(({ message, sources, at }) => {
           const links = (sources || []).filter(source => /^https?:\/\//i.test(source.url));
           const list = links.length ? `<ul>${links.map(source => `<li><a href="${esc(source.url)}" target="_blank" rel="noopener noreferrer">${esc(source.title)}</a></li>`).join('')}</ul>` : '';
@@ -149,6 +145,12 @@ export default function matchResult(ctx = {}) {
         if (following) timeline.scrollTop = timeline.scrollHeight;
       }
 
+      function clearProgress() {
+        timeline.hidden = true;
+        timeline.replaceChildren();
+        stageCount = 0;
+      }
+
       if (taskId) {
         let pollAbort = null;
 
@@ -158,6 +160,7 @@ export default function matchResult(ctx = {}) {
 
         function showError(message) {
           loading.hidden = true;
+          clearProgress();
           errorBox.hidden = false;
           resultBox.hidden = true;
           const text = root.querySelector('#matchErrorText');
@@ -166,7 +169,7 @@ export default function matchResult(ctx = {}) {
         }
 
         function showDone(result) {
-          status.textContent = '调研完成';
+          clearProgress();
           renderResult(result || {});
         }
 
