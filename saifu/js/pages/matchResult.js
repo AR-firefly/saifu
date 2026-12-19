@@ -1,48 +1,16 @@
 /**
  * pages/matchResult.js — P4 AI 调研结果
  *
- * 前端架构版：页面结构 + 纯前端交互已就位，数据用本地 mock 跑通。
- * 后端就绪后替换 runMatch()（见下注释），结果结构保持 { open, closed }，
- * 卡片复用 competitionCard（已支持 score 匹配度 + 金银铜顶边）。
+ * 传入 task_id 时轮询真实任务，展示排队/处理中/完成状态与真实结果。
+ * 没有 task_id 时提示先填写画像，不再生成假分数或假结果。
  */
 
 import { all } from '../api/competitions.js';
-import { competitionCard, bindCards } from '../components/competitionCard.js';
+import { competitionCard, bindCards, esc } from '../components/competitionCard.js';
 import { toast } from '../components/toast.js';
 import { store } from '../store.js';
 import { go } from '../router.js';
-
-/** 确定性伪随机：同一画像 + 同一竞赛，分数稳定，刷新不乱跳 */
-function scoreOf(id, profile) {
-  let h = Number(id) * 31;
-  for (const k of ['school', 'major', 'grade']) {
-    h += String(profile?.[k] || '').split('').reduce((a, ch) => a + ch.charCodeAt(0), 0);
-  }
-  h += (profile?.skills?.length || 0) * 17 + (profile?.interests?.length || 0) * 11;
-  return 62 + (h % 36); // 62 ~ 97
-}
-
-/**
- * mock 调研：模拟「POST /api/match 提交画像 → 轮询 GET /api/match/{task_id}」。
- * TODO 后端就绪：把本函数换成真实提交 + 轮询，最终 resolve({ open:[], closed:[] })。
- */
-function runMatch(profile) {
-  return new Promise((resolve) => {
-    setTimeout(() => {
-      const items = all().slice(0, 12).map((c) => ({
-        ...c,
-        score: scoreOf(c.id, profile),
-        // 真实「可报名 / 已截止」由后端按报名时间判断，这里 mock：前 8 项可报名
-        status: Number(c.id) <= 8 ? 'open' : 'closed',
-      }));
-      items.sort((a, b) => b.score - a.score);
-      resolve({
-        open: items.filter((c) => c.status === 'open'),
-        closed: items.filter((c) => c.status === 'closed'),
-      });
-    }, 1200);
-  });
-}
+import { pollMatchTask, submitMatch } from '../api/match.js';
 
 function sectionHTML(title, list) {
   return `<div class="match-section">
@@ -51,8 +19,66 @@ function sectionHTML(title, list) {
   </div>`;
 }
 
-export default function matchResult() {
+const EMPTY_VALUE = new Set(['', '未知', '未找到', '待公布', '待查', '待确认', '无', 'None', 'null']);
+
+function firstFilled(...values) {
+  for (const value of values) {
+    const text = String(value ?? '').trim();
+    if (text && !EMPTY_VALUE.has(text)) return text;
+  }
+  return '';
+}
+
+function findLocalCompetition(item) {
+  const rawId = item._kb_id ?? item.id;
+  if (rawId !== null && rawId !== undefined && rawId !== '') {
+    const byId = all().find((c) => String(c.id) === String(rawId));
+    if (byId) return byId;
+  }
+  const name = String(item.name || '').trim();
+  if (!name) return null;
+  return all().find((c) => c.name === name || String(c.alt_name || '')
+    .split(/[;；、,，/|]/)
+    .map((alias) => alias.trim())
+    .includes(name)) || null;
+}
+
+/** 把后端匹配条目的字段适配成 competitionCard 需要的卡片字段。 */
+export function toResultCard(item = {}) {
+  const local = findLocalCompetition(item);
+  const rawScore = Number(item.score ?? item.match_score ?? 0);
+  return {
+    ...item,
+    id: local ? local.id : (item.id ?? item._kb_id ?? ''),
+    alt_name: firstFilled(item.alt_name, local?.alt_name),
+    score: Number.isFinite(rawScore) ? Math.max(0, Math.min(100, Math.round(rawScore))) : 0,
+    timing: firstFilled(item.timing, item.registration_deadline, item.deadline_reference, local?.timing) || '时间待确认',
+    fee: firstFilled(item.fee, item.fee_amount, local?.fee) || '费用待确认',
+    form: firstFilled(item.form, item.registration_form, item.participation_type, local?.form) || '形式待确认',
+  };
+}
+
+export default function matchResult(ctx = {}) {
+  const taskId = String(ctx.query?.task_id || '').trim();
   const profile = store.profile || {};
+
+  if (!taskId) {
+    return {
+      title: 'AI 调研结果',
+      nav: 'match',
+      html: `<div class="page">
+  <div class="page-head">
+    <h1>🎯 AI 调研结果</h1>
+  </div>
+  <div class="empty">
+    <div class="empty-icon">📝</div>
+    <h3>还没有调研任务</h3>
+    <p>先填写画像，提交后这里会显示对应的调研结果。</p>
+    <p style="margin-top:14px"><a class="btn btn-primary" href="#/profile">去填写画像</a></p>
+  </div>
+</div>`,
+    };
+  }
 
   return {
     title: 'AI 调研结果',
@@ -65,14 +91,15 @@ export default function matchResult() {
 
   <div class="match-loading" id="matchLoading">
     <div class="spinner"></div>
-    <p id="matchStatus">AI 正在调研你的画像…</p>
+    <p id="matchStatus">任务已提交，正在等待调研结果…</p>
+    <p class="form-hint">任务编号：<code>${esc(taskId)}</code></p>
   </div>
 
   <div class="match-error" id="matchError" hidden>
     <div class="empty">
       <div class="empty-icon">⚠️</div>
       <h3>调研出错了</h3>
-      <p>可能是网络或服务暂时不可用，重试一次试试。</p>
+      <p id="matchErrorText">可能是网络或服务暂时不可用，重试一次试试。</p>
       <button class="btn btn-primary" id="retryBtn" type="button">重新调研</button>
     </div>
   </div>
@@ -87,19 +114,104 @@ export default function matchResult() {
       const resultBox = root.querySelector('#matchResult');
       const retryBtn = root.querySelector('#retryBtn');
 
-      function renderResult(data) {
-        const open = data.open || [];
-        const closed = data.closed || [];
+      if (taskId) {
+        let pollAbort = null;
+
+        function setStatus(text) {
+          status.textContent = text;
+        }
+
+        function showError(message) {
+          loading.hidden = true;
+          errorBox.hidden = false;
+          resultBox.hidden = true;
+          const text = root.querySelector('#matchErrorText');
+          if (text) text.textContent = message || '调研失败，请重试';
+          toast(message || '调研失败，请重试', 'err');
+        }
+
+        function showDone(result) {
+          status.textContent = '调研完成';
+          renderResult(result || {});
+        }
+
+        async function startPolling(id) {
+          if (pollAbort) pollAbort.abort();
+          pollAbort = new AbortController();
+          loading.hidden = false;
+          errorBox.hidden = true;
+          resultBox.hidden = true;
+          setStatus('任务已提交，正在获取调研进度…');
+          try {
+            const result = await pollMatchTask(id, {
+              signal: pollAbort.signal,
+              onStatus(task) {
+                if (task.status === 'queued') {
+                  const ahead = Number(task.queue_position) || 0;
+                  setStatus(ahead > 0
+                    ? `正在排队，前面还有 ${ahead} 个任务…`
+                    : '已进入队列，正在等待处理…');
+                } else if (task.status === 'processing') {
+                  setStatus('正在分析你的画像并匹配竞赛，预计 30~60 秒…');
+                }
+              },
+            });
+            if (pollAbort.signal.aborted) return;
+            showDone(result);
+          } catch (err) {
+            if (err?.name === 'AbortError') return;
+            showError(err?.message);
+          }
+        }
+
+        window.addEventListener('hashchange', () => {
+          if (pollAbort) pollAbort.abort();
+        }, { once: true });
+
+        retryBtn.addEventListener('click', async () => {
+          retryBtn.disabled = true;
+          try {
+            const res = await submitMatch(profile);
+            if (!res.ok || !res.data?.task_id) {
+              showError('重新提交失败：' + (res.error || '没有拿到任务编号'));
+              return;
+            }
+            go('/match', { task_id: res.data.task_id });
+          } finally {
+            retryBtn.disabled = false;
+          }
+        });
+
+        startPolling(taskId);
+        return;
+      }
+
+      function renderResult(data = {}) {
+        const open = (data.open || []).map(toResultCard);
+        const closed = (data.closed || []).map(toResultCard);
         const merged = [...open, ...closed];
-        resultBox.innerHTML =
-          sectionHTML('✅ 可报名', open) +
-          sectionHTML('⏸️ 已截止', closed);
+        const hasLocal = (id) => all().some((c) => String(c.id) === String(id));
+        if (!merged.length) {
+          resultBox.innerHTML = `<div class="empty">
+            <div class="empty-icon">📭</div>
+            <h3>暂时没有匹配结果</h3>
+            <p>可以回去调整画像后再试一次。</p>
+          </div>`;
+        } else {
+          resultBox.innerHTML =
+            sectionHTML('✅ 可报名', open) +
+            sectionHTML('⏸️ 已截止', closed);
+        }
         bindCards(resultBox, {
-          onDetail: (id) => go('/competitions/' + id),
+          onDetail: (id) => {
+            if (!hasLocal(id)) { toast('这条结果暂时没有详情页'); return; }
+            go('/competitions/' + id);
+          },
           onPlan: (id) => {
+            if (!hasLocal(id)) { toast('这条结果暂时不能生成规划'); return; }
             if (!store.isLoggedIn) {
               toast('先登录再生成规划');
-              go('/login', { next: '#/match' });
+              go('/login', { next: '#/match?task_id=' + encodeURIComponent(taskId) });
               return;
             }
             const c = merged.find((x) => String(x.id) === String(id));
@@ -111,25 +223,6 @@ export default function matchResult() {
         resultBox.hidden = false;
       }
 
-      function run() {
-        loading.hidden = false;
-        errorBox.hidden = true;
-        resultBox.hidden = true;
-        status.textContent = 'AI 正在调研你的画像…';
-        const t1 = setTimeout(() => { status.textContent = '正在排队，预计 30~60 秒…'; }, 600);
-        runMatch(profile)
-          .then((data) => { clearTimeout(t1); renderResult(data); })
-          .catch(() => {
-            clearTimeout(t1);
-            loading.hidden = true;
-            errorBox.hidden = false;
-            resultBox.hidden = true;
-            toast('调研失败，请重试', 'err');
-          });
-      }
-
-      retryBtn.addEventListener('click', run);
-      run();
     },
   };
 }

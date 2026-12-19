@@ -75,11 +75,15 @@ def _build_json_template():
 def _build_profile_text(profile: dict) -> str:
     """将用户画像 dict 转为 LLM 可读的文本。"""
     goals_str = ", ".join(profile.get("goals", [])) if profile.get("goals") else "未指定"
+    followups = "；".join(
+        f"{skill}：{'、'.join(answers)}" for skill, answers in (profile.get("followups") or {}).items() if answers
+    )
+    followup_line = f"\n- 技能追问: {followups}" if followups else ""
     return f"""- 学校: {profile.get('school', '未知')}
 - 专业: {profile.get('major', '未知')}
 - 年级: {profile.get('grade', '未知')}
 - 兴趣/技能: {profile.get('interests', '不限')}
-- 具体技能: {profile.get('skills', profile.get('interests', '未填写'))}
+- 具体技能: {profile.get('skills', profile.get('interests', '未填写'))}{followup_line}
 - 技术方向: {profile.get('tech_directions', '未填写')}
 - 参赛目标: {goals_str}
 - 每周时间投入: {profile.get('time_commitment', '未填写')}

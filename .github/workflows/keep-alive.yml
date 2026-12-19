@@ -1,17 +1,29 @@
-name: 防止 Render 服务休眠
+name: 手动预热 Render 服务
 
 on:
-  schedule:
-    - cron: '*/10 * * * *'   # 每10分钟执行一次
-  workflow_dispatch:           # 允许手动触发
+  workflow_dispatch:
+
+permissions: {}
 
 jobs:
-  ping:
+  warm-up:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - service: Python
+            url: https://saifu-backend-pk86.onrender.com/api/health
+          - service: Java
+            url: https://saifu-java.onrender.com/api/health
     steps:
-      - name: Ping Python 后端
+      - name: 预热 ${{ matrix.service }} 后端
+        env:
+          HEALTH_URL: ${{ matrix.url }}
         run: |
-          curl -s -m 120 -o /dev/null -w "python=%{http_code}\n" https://saifu-backend-pk86.onrender.com/api/health || echo "python ping failed"
-      - name: Ping Java 后端
-        run: |
-          curl -s -m 120 -o /dev/null -w "java=%{http_code}\n" https://saifu-java.onrender.com/api/profile || echo "java ping failed（可能正在冷启动）"
+          status=$(curl --silent --show-error --fail --max-time 120 \
+            --retry 2 --retry-all-errors --retry-max-time 130 \
+            --output /dev/null --write-out '%{http_code}' "$HEALTH_URL")
+          echo "HTTP $status"
+          test "$status" = 200

@@ -345,16 +345,19 @@
   border-radius: var(--r);
   background: var(--surface-2);
 }
+.followup-other-label { display: grid; gap: 6px; margin-top: 10px; }
 
 /* 提交区 */
 .form-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 14px;
   margin-top: 6px;
   padding-top: 18px;
   border-top: 1px solid var(--border);
 }
+.profile-action-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
 .form-actions .btn { padding: 11px 26px; font-size: var(--fs-body); }
 .form-note { margin: 0; color: var(--ink-3); font-size: var(--fs-xs); }
 
