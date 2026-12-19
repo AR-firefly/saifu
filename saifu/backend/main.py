@@ -24,7 +24,7 @@ from services.ai_client import ServerAPIExhausted
 from services.budget import get_budget_status, is_bankrupt, call_ctx_type, call_ctx_admin, get_analytics
 from services.ics_export import competitions_to_events, build_ics
 from services.planning import PlanGenerationError, generate_plan, get_competition
-from services import custom_competitions, match_history
+from services import custom_competitions, match_history, messages
 from services.schemas import ImportResearchInput, PlanInput, ProfileInput, TargetResearchInput
 from storage import get_storage
 
@@ -723,12 +723,12 @@ async def _competition_owner(request):
     return await match_history.match_owner(request)
 
 
-async def _custom_call(operation, *args):
+async def _custom_call(operation, *args, unavailable="自定义竞赛暂时无法保存或读取，请稍后重试"):
     try:
         return await asyncio.to_thread(operation, *args)
     except Exception as exc:
-        logging.getLogger(__name__).warning("Custom competition storage unavailable (%s)", type(exc).__name__)
-        raise HTTPException(503, "自定义竞赛暂时无法保存或读取，请稍后重试") from exc
+        logging.getLogger(__name__).warning("Competition or message storage unavailable (%s)", type(exc).__name__)
+        raise HTTPException(503, unavailable) from exc
 
 
 @app.get("/api/custom-competitions")
@@ -768,6 +768,20 @@ async def publish_competition(submission_id: str, body: custom_competitions.Comp
 @app.get("/api/public-custom-competitions")
 async def published_competitions():
     return {"success": True, "items": await _custom_call(custom_competitions.list_records, "public")}
+
+
+@app.get("/api/messages")
+async def inbox(request: Request):
+    owner = await match_history.match_owner(request) if request.headers.get("authorization") else None
+    return {"success": True, "items": await _custom_call(messages.inbox, owner, unavailable="暂时无法读取消息，请稍后重试")}
+
+
+@app.post("/api/admin/announcements")
+async def publish_announcement(body: messages.AnnouncementInput, request: Request):
+    if not _is_admin_request(request):
+        raise HTTPException(401, "请先登录管理面板")
+    item = await _custom_call(messages.publish_announcement, body, unavailable="公告发布失败，请稍后重试")
+    return {"success": True, "item": item}
 
 
 @app.get("/api/public-custom-competitions/{competition_id}")

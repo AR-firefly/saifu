@@ -20,6 +20,7 @@ import { customCompetitionPage } from './components/customCompetitions.js';
 import plan from './pages/plan.js';
 import experience from './pages/experience.js';
 import settings from './pages/settings.js';
+import messages from './pages/messages.js';
 
 const ROUTES = [
   { path: '/', page: home, nav: 'home', title: '首页' },
@@ -34,6 +35,7 @@ const ROUTES = [
   { path: '/plans/:id', page: plan, nav: 'plans', auth: true, title: '竞赛规划' },
   { path: '/experience', page: experience, nav: 'experience', title: '经验模块' },
   { path: '/settings', page: settings, nav: 'settings', auth: true, title: '系统设置' },
+  { path: '/settings/messages', page: messages, nav: 'settings', title: '消息' },
 ];
 
 const app = document.getElementById('app');

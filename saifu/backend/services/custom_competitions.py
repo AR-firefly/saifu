@@ -89,7 +89,8 @@ def publish(submission_id, body):
     public_id = 'public-' + private_id.removeprefix('custom-')
     public = {**body.model_dump(mode='json'), 'id': public_id, 'created_at': time.time()}
     approved = {**submission, 'status': 'approved', 'public_id': public_id}
-    linked_private = {**private, 'status': 'approved', 'public_id': public_id}
+    linked_private = {**private, 'status': 'approved', 'public_id': public_id,
+                      'published_at': public['created_at'], 'published_name': public['name']}
     if not _write([('public', public), (owner, linked_private), ('pending', approved)], ('pending', submission)):
         return None
     return public

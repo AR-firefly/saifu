@@ -115,6 +115,16 @@
     <div class="section-b" id="competitionSubmissions">正在读取补充记录…</div>
   </section>
 
+  <section class="section">
+    <h2>发布系统公告</h2>
+    <form class="section-b" id="announcementForm" style="display:grid;gap:8px">
+      <label>公告标题 <input name="title" type="text" maxlength="100" required></label>
+      <label style="display:grid;gap:4px">公告内容<textarea name="body" rows="4" maxlength="2000" required></textarea></label>
+      <div><button class="btn-refresh" type="submit">发布公告</button></div>
+      <p id="announcementStatus" role="status"></p>
+    </form>
+  </section>
+
   <!-- 按类型 -->
   <div class="section">
     <div class="section-h">📋 按调用类型统计</div>
@@ -351,6 +361,35 @@ function render(d) {
     document.getElementById('recentTable').innerHTML = html;
   }
 }
+
+document.getElementById('announcementForm').addEventListener('submit', async event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const button = form.querySelector('button');
+  const status = document.getElementById('announcementStatus');
+  if (button.disabled || !confirm('将这条公告发布到用户的消息页？')) return;
+  button.disabled = true;
+  status.textContent = '正在发布…';
+  try {
+    if (!(await ensureAdminLogin(false))) { status.textContent = '请先登录管理面板'; return; }
+    const data = Object.fromEntries(new FormData(form));
+    const response = await fetch('/api/admin/announcements', {
+      method: 'POST', headers: {'Authorization': 'Bearer ' + getAdminToken(), 'Content-Type': 'application/json'}, body: JSON.stringify(data),
+    });
+    const result = await response.json();
+    if (!response.ok) {
+      if (response.status === 401) clearAdminToken();
+      status.textContent = typeof result.detail === 'string' ? result.detail : '请核对标题和内容后重试';
+      return;
+    }
+    form.reset();
+    status.textContent = '已发布，可在系统设置的消息页查看。';
+  } catch {
+    status.textContent = '发布失败，请稍后重试';
+  } finally {
+    button.disabled = false;
+  }
+});
 
 loadData();
 </script>

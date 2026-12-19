@@ -36,6 +36,7 @@ def test_private_competitions_and_submissions_are_separate(tmp_path, monkeypatch
     assert result.status_code == 200, result.text
     submitted_private = result.json()["item"]
     assert submitted_private["status"] == "pending"
+    assert client.get("/api/messages", headers=alice).json()["items"] == []
     assert [record["id"] for record in client.get(api, headers=alice).json()["items"]] == [submitted_private["id"], item["id"]]
     assert client.get("/api/public-custom-competitions").json()["items"] == []
     inbox = "/api/admin/competition-submissions"
@@ -54,6 +55,15 @@ def test_private_competitions_and_submissions_are_separate(tmp_path, monkeypatch
     assert client.post(publish, headers=admin, json=edited).status_code == 409
     original = client.get(api, headers=alice).json()["items"][0]
     assert original["name"] == "公开设计赛" and original["public_id"] == public_item["id"]
+    assert client.get("/api/messages", headers=alice).json()["items"][0]["competition_id"] == public_item["id"]
+    assert [entry["kind"] for entry in client.get("/api/messages", headers=bob).json()["items"]] == ["publication"]
+    announcement = {"title": "服务公告", "body": "周六进行例行维护"}
+    assert client.post("/api/admin/announcements", headers=alice, json=announcement).status_code == 401
+    created = client.post("/api/admin/announcements", headers=admin, json=announcement)
+    assert created.status_code == 200
+    assert [entry["kind"] for entry in client.get("/api/messages").json()["items"]] == ["announcement", "publication"]
+    assert [entry["kind"] for entry in client.get("/api/messages", headers=bob).json()["items"]] == ["announcement", "publication"]
+    assert [entry["kind"] for entry in client.get("/api/messages", headers=alice).json()["items"]] == ["announcement", "competition"]
     update = f"{api}/{original['id']}/apply-public"
     assert client.post(update, headers=bob).status_code == 404
     updated = client.post(update, headers=alice).json()["item"]
