@@ -377,7 +377,7 @@ async def _run_match(task_id: str, profile_dict: dict, is_admin: bool = False, h
     def report(stage, message, sources=None):
         owner, record = history
         record['status'] = 'processing'
-        record['progress'].append({"stage": stage, "message": message, "sources": sources or []})
+        record['progress'].append({"stage": stage, "message": message, "sources": sources or [], "at": time.time()})
         try:
             match_history.save(owner, record)
         except Exception as exc:

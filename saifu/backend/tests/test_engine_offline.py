@@ -31,7 +31,7 @@ class TestMatchFlow(unittest.TestCase):
         self.assertTrue(result["success"])
         self.assertGreater(len(result["open"]), 0)
         self.assertIn("kb_matches_count", result)
-        self.assertEqual([event[0] for event in events], ["search", "search_batch", "score", "upcoming", "verify"])
+        self.assertEqual([event[0] for event in events], ["search", "search_batch", "score", "upcoming", "candidates", "verify"])
         self.assertEqual(events[1][2], [{"title": "蓝桥杯报名", "url": "https://x"}])
         # 每条结果都有 match_score（schema 校验已把字符串/越界值规范化）
         for m in result["open"]:

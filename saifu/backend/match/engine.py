@@ -253,9 +253,15 @@ def match_competitions(profile: dict, api_key: str | dict | None = None, on_prog
     #    直接输出本地 A 类知识库结果。默认关闭，仅 SAIFU_DEMO_MODE=1 时生效。──
     if os.environ.get("SAIFU_DEMO_MODE") == "1":
         import time as _time
-        _time.sleep(2.5)
+        if not on_progress:
+            _time.sleep(2.5)
         demo = _demo_competitions(profile, kb_matches)
         if on_progress:
+            for start in range(0, len(demo), 3):
+                batch = demo[start:start + 3]
+                names = '、'.join(item['name'] for item in batch)
+                on_progress('demo_candidates', f'本地知识库候选 {start + 1}–{start + len(batch)}：{names}')
+                _time.sleep(1.4)
             on_progress('demo', f'演示模式已从本地知识库整理出 {len(demo)} 条推荐')
         return {
             "success": True,
@@ -345,6 +351,9 @@ def match_competitions(profile: dict, api_key: str | dict | None = None, on_prog
     open_list = validate_competitions(open_list)
     if on_progress:
         on_progress('upcoming', f'已整理 {len(open_list)} 条可报名或待确认候选，正在补查已截止赛事')
+        names = '、'.join(str(item['name']) for item in open_list[:3])
+        if names:
+            on_progress('candidates', f'初筛候选：{names}。接下来会核对报名信息和匹配度。')
 
     # 匹配已截止的竞赛
     closed_prompt = f"""找出报名已截止但非常值得关注的竞赛（供明年规划参考）。

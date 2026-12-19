@@ -883,5 +883,7 @@
 .match-history-row span { color: var(--ink-3); }
 .match-progress { margin: 16px 0; padding: 16px; border: 1px solid var(--border); border-radius: var(--r); }
 .match-progress h2 { margin: 0 0 8px; }
-.match-progress li { margin: 5px 0; overflow-wrap: anywhere; }
+.match-progress ol { max-height: 200px; overflow-y: auto; margin: 0; padding: 0 12px 0 24px; }
+.match-progress li { padding: 7px 0; overflow-wrap: anywhere; }
+.match-progress time { margin-right: 10px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .nav-match-status { margin-left: 4px; font-size: .7em; color: var(--brand); }

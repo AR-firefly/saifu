@@ -97,7 +97,8 @@ export default function matchResult(ctx = {}) {
   </div>
 
   <section class="match-progress" id="matchProgress" hidden>
-    <h2>调研进度</h2><ol id="matchTimeline" aria-live="polite"></ol>
+    <h2 id="matchProgressTitle">实时调研日志</h2>
+    <ol id="matchTimeline" role="log" aria-labelledby="matchProgressTitle" aria-live="polite" aria-relevant="additions" tabindex="0"></ol>
   </section>
 
   <div class="match-error" id="matchError" hidden>
@@ -122,7 +123,7 @@ export default function matchResult(ctx = {}) {
       const timeline = root.querySelector('#matchTimeline');
       const profileSummary = root.querySelector('#matchProfileSummary');
       let snapshot = profile;
-      let stageCount = -1;
+      let stageCount = 0;
       root.querySelector('#backgroundMatch').addEventListener('click', () => {
         toast('调研会在后台继续，可从「我的匹配」返回');
         go('/matches');
@@ -134,14 +135,18 @@ export default function matchResult(ctx = {}) {
           profileSummary.textContent = [snapshot.school, snapshot.major, snapshot.grade].filter(Boolean).join(' · ');
         }
         const stages = task.progress || [];
-        if (!stages.length || stages.length === stageCount) return;
-        stageCount = stages.length;
+        if (stages.length <= stageCount) return;
+        const following = timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight < 32;
         progress.hidden = false;
-        timeline.innerHTML = stages.map(({ message, sources }) => {
+        const additions = stages.slice(stageCount).map(({ message, sources, at }) => {
           const links = (sources || []).filter(source => /^https?:\/\//i.test(source.url));
           const list = links.length ? `<ul>${links.map(source => `<li><a href="${esc(source.url)}" target="_blank" rel="noopener noreferrer">${esc(source.title)}</a></li>`).join('')}</ul>` : '';
-          return `<li>${esc(message)}${list}</li>`;
+          const time = at ? `<time>${esc(new Date(at * 1000).toLocaleTimeString('zh-CN', { hour12: false }))}</time>` : '';
+          return `<li>${time}<span>${esc(message)}</span>${list}</li>`;
         }).join('');
+        timeline.insertAdjacentHTML('beforeend', additions);
+        stageCount = stages.length;
+        if (following) timeline.scrollTop = timeline.scrollHeight;
       }
 
       if (taskId) {
