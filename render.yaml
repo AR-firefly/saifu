@@ -1,13 +1,12 @@
 services:
   - type: web
     name: saifu-backend
-    runtime: python
+    runtime: docker
     region: singapore
     plan: free
     rootDir: saifu/backend
-    buildCommand: pip install -r requirements.txt
-    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
-    healthCheckPath: /api/health
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
     envVars:
       - key: DEEPSEEK_API_KEY
         sync: false
