@@ -212,10 +212,52 @@ async function loadCompetitionSubmissions() {
       const entry = document.createElement('details');
       const heading = document.createElement('summary');
       heading.textContent = `${item.name} · ${new Date(item.created_at * 1000).toLocaleString('zh-CN')}`;
-      const text = document.createElement('p');
-      text.style.whiteSpace = 'pre-wrap';
-      text.textContent = [item.organizer, item.timing, item.fee, item.form, item.url, item.requirements].filter(Boolean).join('\n');
-      entry.append(heading, text);
+      const form = document.createElement('form');
+      form.style.display = 'grid';
+      form.style.gap = '8px';
+      const hint = document.createElement('p');
+      hint.textContent = '核实并补全可公开的信息。发布后，提交者的私有副本会收到更新提示。';
+      form.append(hint);
+      const fields = {name: '竞赛名称', organizer: '主办单位', timing: '报名或举办时间', fee: '参赛费用',
+        form: '参赛形式', format: '赛制', work_type: '参赛类别', side_events: '其他赛道', url: '公开链接', requirements: '参赛要求'};
+      for (const [key, title] of Object.entries(fields)) {
+        const label = document.createElement('label');
+        label.style.display = 'grid';
+        const input = document.createElement(key === 'requirements' ? 'textarea' : 'input');
+        if (key === 'url') input.type = 'url';
+        input.maxLength = key === 'requirements' ? 1500 : key === 'url' ? 500 : 120;
+        input.required = key === 'name';
+        input.name = key;
+        input.value = item[key] || '';
+        label.append(title, input);
+        form.append(label);
+      }
+      const button = document.createElement('button');
+      button.className = 'btn-refresh';
+      button.textContent = '审核通过并发布';
+      const status = document.createElement('p');
+      status.setAttribute('role', 'status');
+      form.append(button, status);
+      form.addEventListener('submit', async event => {
+        event.preventDefault();
+        if (button.disabled || !confirm('确认将这一版赛事资料发布到公共竞赛面板？')) return;
+        const data = Object.fromEntries(new FormData(form));
+        data.url = data.url.trim() || null;
+        button.disabled = true;
+        try {
+          const result = await fetch(`/api/admin/competition-submissions/${encodeURIComponent(item.id)}/publish`, {
+            method: 'POST', headers: {'Authorization': 'Bearer ' + getAdminToken(), 'Content-Type': 'application/json'}, body: JSON.stringify(data),
+          });
+          const payload = await result.json();
+          if (!result.ok) { status.textContent = typeof payload.detail === 'string' ? payload.detail : '发布失败，请核对填写内容'; return; }
+          await loadCompetitionSubmissions();
+        } catch {
+          status.textContent = '发布失败，请稍后重试';
+        } finally {
+          button.disabled = false;
+        }
+      });
+      entry.append(heading, form);
       panel.append(entry);
     }
   } catch {

@@ -16,6 +16,7 @@ import { listMatchHistory } from './api/match.js';
 import { toast } from './components/toast.js';
 import competitionList from './pages/competitionList.js';
 import competitionDetail from './pages/competitionDetail.js';
+import { customCompetitionPage } from './components/customCompetitions.js';
 import plan from './pages/plan.js';
 import experience from './pages/experience.js';
 import settings from './pages/settings.js';
@@ -27,6 +28,7 @@ const ROUTES = [
   { path: '/matches', page: matchHistory, nav: 'match', title: '我的匹配' },
   { path: '/match', page: matchResult, nav: 'match', title: 'AI 调研结果' },
   { path: '/competitions', page: competitionList, nav: 'competitions', title: '竞赛面板' },
+  { path: '/competitions/new', page: customCompetitionPage, nav: 'competitions', title: '自定义竞赛' },
   { path: '/competitions/:id', page: competitionDetail, nav: 'competitions', title: '竞赛详情' },
   { path: '/plans', page: plan, nav: 'plans', auth: true, title: '我的竞赛规划' },
   { path: '/plans/:id', page: plan, nav: 'plans', auth: true, title: '竞赛规划' },

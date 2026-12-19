@@ -694,6 +694,8 @@ async def create_plan(body: PlanInput, request: Request):
     if competition_id.startswith("custom-"):
         owner = await _competition_owner(request)
         competition = await _custom_call(custom_competitions.get, owner, competition_id)
+    elif competition_id.startswith("public-"):
+        competition = await _custom_call(custom_competitions.get, "public", competition_id)
     else:
         competition = get_competition(competition_id)
     if not competition:
@@ -749,7 +751,40 @@ async def submit_custom_competition(body: custom_competitions.CompetitionInput, 
 async def competition_submissions(request: Request):
     if not _is_admin_request(request):
         raise HTTPException(401, "请先登录管理面板")
-    return {"success": True, "items": await _custom_call(custom_competitions.list_records, "pending")}
+    items = await _custom_call(custom_competitions.list_records, "pending")
+    return {"success": True, "items": [item for item in items if item['status'] == 'pending']}
+
+
+@app.post("/api/admin/competition-submissions/{submission_id}/publish")
+async def publish_competition(submission_id: str, body: custom_competitions.CompetitionDetails, request: Request):
+    if not _is_admin_request(request):
+        raise HTTPException(401, "请先登录管理面板")
+    published = await _custom_call(custom_competitions.publish, submission_id, body)
+    if published is None:
+        raise HTTPException(409, "该反馈不存在或已经发布，请刷新后查看")
+    return {"success": True, "item": published}
+
+
+@app.get("/api/public-custom-competitions")
+async def published_competitions():
+    return {"success": True, "items": await _custom_call(custom_competitions.list_records, "public")}
+
+
+@app.get("/api/public-custom-competitions/{competition_id}")
+async def published_competition(competition_id: str):
+    public = await _custom_call(custom_competitions.get, "public", competition_id)
+    if public is None:
+        raise HTTPException(404, "竞赛不存在")
+    return {"success": True, "item": public}
+
+
+@app.post("/api/custom-competitions/{competition_id}/apply-public")
+async def update_private_competition(competition_id: str, request: Request):
+    owner = await _competition_owner(request)
+    item = await _custom_call(custom_competitions.apply_public_details, owner, competition_id)
+    if item is None:
+        raise HTTPException(404, "没有可以更新的公开资料")
+    return {"success": True, "item": item}
 
 
 @app.post("/api/export/ics")

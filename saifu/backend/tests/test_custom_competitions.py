@@ -34,8 +34,29 @@ def test_private_competitions_and_submissions_are_separate(tmp_path, monkeypatch
     assert client.post(api, headers=alice, json=submission).status_code == 422
     result = client.post(api, headers=alice, json={**submission, "organizer": "设计协会"})
     assert result.status_code == 200, result.text
-    assert result.json()["item"]["status"] == "pending"
-    assert [record["id"] for record in client.get(api, headers=alice).json()["items"]] == [item["id"]]
+    submitted_private = result.json()["item"]
+    assert submitted_private["status"] == "pending"
+    assert [record["id"] for record in client.get(api, headers=alice).json()["items"]] == [submitted_private["id"], item["id"]]
+    assert client.get("/api/public-custom-competitions").json()["items"] == []
     inbox = "/api/admin/competition-submissions"
     assert client.get(inbox, headers=alice).status_code == 401
-    assert [record["name"] for record in client.get(inbox, headers={"authorization": "admin"}).json()["items"]] == ["公开设计赛"]
+    admin = {"authorization": "admin"}
+    pending = client.get(inbox, headers=admin).json()["items"]
+    assert [record["name"] for record in pending] == ["公开设计赛"]
+    publish = f"{inbox}/{pending[0]['id']}/publish"
+    edited = {"name": "全国公开设计赛", "organizer": "设计协会", "format": "初赛和决赛", "requirements": "要求提交设计报告"}
+    assert client.post(publish, headers=alice, json=edited).status_code == 401
+    published = client.post(publish, headers=admin, json=edited)
+    assert published.status_code == 200, published.text
+    public_item = published.json()["item"]
+    assert client.get(inbox, headers=admin).json()["items"] == []
+    assert client.get("/api/public-custom-competitions").json()["items"] == [public_item]
+    assert client.post(publish, headers=admin, json=edited).status_code == 409
+    original = client.get(api, headers=alice).json()["items"][0]
+    assert original["name"] == "公开设计赛" and original["public_id"] == public_item["id"]
+    update = f"{api}/{original['id']}/apply-public"
+    assert client.post(update, headers=bob).status_code == 404
+    updated = client.post(update, headers=alice).json()["item"]
+    assert updated["id"] == original["id"] and updated["updated_from_public"]
+    assert updated["name"] == "全国公开设计赛" and updated["format"] == "初赛和决赛"
+    assert client.get(api, headers=bob).json()["items"] == []

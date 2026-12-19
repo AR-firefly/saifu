@@ -11,6 +11,7 @@ import { esc } from '../components/competitionCard.js';
 import { toast } from '../components/toast.js';
 import { store } from '../store.js';
 import { go } from '../router.js';
+import { publishedCompetitionPage } from '../components/customCompetitions.js';
 
 const FIELDS = [
   { k: 'full_name', label: '🏛️ 全称' },
@@ -25,6 +26,7 @@ const FIELDS = [
 ];
 
 export default function competitionDetail(ctx) {
+  if (ctx.params.id.startsWith('public-')) return publishedCompetitionPage(ctx.params.id);
   const c = byId(ctx.params.id);
 
   if (!c) {
