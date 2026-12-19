@@ -18,20 +18,23 @@ export const JAVA_API_BASE = IS_LOCAL
 
 /** 按路径分流：登录/注册/画像走 Java，其余走 Python */
 function baseFor(path) {
-  if (path.startsWith('/api/auth/') || path.startsWith('/api/profile')) {
-    return JAVA_API_BASE;
-  }
-  return API_BASE;
+  return isAccountPath(path) ? JAVA_API_BASE : API_BASE;
+}
+
+function isAccountPath(path) {
+  return path.startsWith('/api/auth/') || path.startsWith('/api/profile');
 }
 
 const TIMEOUT = 60000;
+const ACCOUNT_TIMEOUT = 100000;
 
 /**
  * @param {string} path 以 / 开头，如 '/api/competitions'
  * @param {object} opts { method, body, auth }
  */
 export async function request(path, opts = {}) {
-  const { method = 'GET', body, auth = true, timeout = TIMEOUT } = opts;
+  const accountRequest = isAccountPath(path);
+  const { method = 'GET', body, auth = true, timeout = accountRequest && !IS_LOCAL ? ACCOUNT_TIMEOUT : TIMEOUT } = opts;
 
   const headers = { Accept: 'application/json' };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
@@ -57,7 +60,10 @@ export async function request(path, opts = {}) {
     try { data = text ? JSON.parse(text) : null; } catch (e) { data = { raw: text }; }
 
     if (!resp.ok) {
-      const msg = (data && (data.detail || data.error || data.message)) || ('请求失败（' + resp.status + '）');
+      const gatewayError = accountRequest && [502, 503, 504].includes(resp.status);
+      const msg = gatewayError
+        ? '账号服务暂不可用（HTTP ' + resp.status + '），请稍后重试'
+        : (data && (data.detail || data.error || data.message)) || ('请求失败（' + resp.status + '）');
       return { ok: false, status: resp.status, data: null, error: typeof msg === 'string' ? msg : '请求失败' };
     }
 
@@ -66,14 +72,26 @@ export async function request(path, opts = {}) {
       return { ok: false, status: resp.status, data: null, error: data.error || data.detail || '操作失败' };
     }
 
+    if (accountRequest && data?.success !== true) {
+      return { ok: false, status: resp.status, data: null, error: '账号服务返回异常，请稍后重试' };
+    }
+
     return { ok: true, status: resp.status, data, error: '' };
   } catch (e) {
     const aborted = e && e.name === 'AbortError';
+    let message = aborted ? '请求超时，服务可能正在冷启动，稍后重试' : '网络不通，检查后端是否已启动';
+    if (accountRequest) {
+      if (aborted) {
+        message = IS_LOCAL ? '本地账号服务响应超时，请稍后重试' : '账号服务响应超时，可能正在启动，请稍后重试';
+      } else {
+        message = IS_LOCAL ? '无法连接本地账号服务，请检查 Java 服务地址和端口' : '无法连接账号服务，请检查网络后重试';
+      }
+    }
     return {
       ok: false,
       status: 0,
       data: null,
-      error: aborted ? '请求超时，服务可能正在冷启动，稍后重试' : '网络不通，检查后端是否已启动',
+      error: message,
     };
   } finally {
     clearTimeout(timer);
