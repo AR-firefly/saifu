@@ -39,11 +39,25 @@ const SKILL_FOLLOWUPS = {
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (m) =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
 
-function chipGroup(name, options, selected, single) {
-  const sel = new Set(selected || []);
+function chipGroup(name, options, selected, single, otherLabel) {
+  const sel = new Set(profileChoices(selected));
+  const other = otherLabel ? otherText(selected, options) : '';
+  const panelId = `${name}Other`;
   return `<div class="chip-select" data-group="${name}"${single ? ' data-single="1"' : ''}>` +
     options.map((o) => `<button type="button" class="chip-opt${sel.has(o) ? ' on' : ''}" data-value="${esc(o)}">${esc(o)}</button>`).join('') +
-    `</div>`;
+    (otherLabel ? `<button type="button" class="chip-opt chip-other" data-other-toggle aria-controls="${panelId}" aria-expanded="${Boolean(other)}">➕ 其他</button>` : '') +
+    `</div>` + (otherLabel ? `<div class="skill-add" id="${panelId}"${other ? '' : ' hidden'}>
+      <input class="input" type="text" aria-label="${otherLabel}" placeholder="${otherLabel}" maxlength="120" value="${esc(other)}">
+    </div>` : '');
+}
+
+function otherText(values, options) {
+  return profileChoices(values).filter((value) => !options.includes(value)).join('、');
+}
+
+function profileChoices(values) {
+  if (Array.isArray(values)) return values;
+  return typeof values === 'string' && values.trim() ? [values.trim()] : [];
 }
 
 let activeAction = ''; // store.setProfile 会同步重渲染，操作状态要跨渲染保留
@@ -120,7 +134,7 @@ export default function profileForm() {
           <label class="form-label">核心技能 / 方向（多选）</label>
           <div class="chip-select" data-group="skills">
             ${SKILLS.map((o) => `<button type="button" class="chip-opt${(p.skills || []).includes(o) ? ' on' : ''}" data-value="${esc(o)}">${esc(o)}</button>`).join('')}
-            <button type="button" class="chip-opt chip-other" id="addSkillBtn">➕ 其他</button>
+            <button type="button" class="chip-opt chip-other" id="addSkillBtn" data-other-toggle aria-controls="skillAdd" aria-expanded="false">➕ 其他</button>
           </div>
           <div class="custom-skills" id="customSkills"></div>
           <div class="skill-add" id="skillAdd" hidden>
@@ -132,11 +146,11 @@ export default function profileForm() {
 
         <div class="form-group">
           <label class="form-label">参赛目标（多选）</label>
-          ${chipGroup('goals', GOALS, p.goals)}
+          ${chipGroup('goals', GOALS, p.goals, false, '输入其他参赛目标')}
         </div>
         <div class="form-group">
           <label class="form-label">兴趣领域（多选）</label>
-          ${chipGroup('interests', INTERESTS, p.interests)}
+          ${chipGroup('interests', INTERESTS, p.interests, false, '输入其他兴趣领域')}
         </div>
       </div>
     </div>
@@ -161,8 +175,9 @@ export default function profileForm() {
       const gradeGroup = form.querySelector('[data-field="grade"]');
       const followupsBox = root.querySelector('#followups');
       const customSkillsBox = root.querySelector('#customSkills');
-      const skillAdd = root.querySelector('#skillAdd');
       const customSkillInput = root.querySelector('#customSkillInput');
+      const goalOtherInput = root.querySelector('#goalsOther input');
+      const interestOtherInput = root.querySelector('#interestsOther input');
       const progressPercent = root.querySelector('#progressPercent');
       const progressFill = root.querySelector('#progressFill');
       let customSkills = [...(p.customSkills || [])];
@@ -175,9 +190,21 @@ export default function profileForm() {
 
       const selectedOf = (name) =>
         Array.from(form.querySelectorAll(`[data-group="${name}"] .chip-opt.on`)).map((b) => b.dataset.value).filter(Boolean);
+      const choicesWithOther = (name, input) =>
+        [...new Set([...selectedOf(name), input.value.trim()].filter(Boolean))];
+
+      function setOtherExpanded(panel, expanded) {
+        panel.hidden = !expanded;
+        form.querySelector(`[aria-controls="${panel.id}"]`).setAttribute('aria-expanded', String(expanded));
+      }
+
+      function restoreOther(input, values, options) {
+        input.value = otherText(values, options);
+        setOtherExpanded(input.parentElement, Boolean(input.value));
+      }
 
       function setChips(name, values) {
-        const sel = new Set(values || []);
+        const sel = new Set(profileChoices(values));
         form.querySelectorAll(`[data-group="${name}"] .chip-opt`).forEach((b) => {
           b.classList.toggle('on', sel.has(b.dataset.value));
         });
@@ -187,7 +214,8 @@ export default function profileForm() {
       function updateProgress() {
         const filled = [
           schoolInput.value.trim(), majorInput.value.trim(), selectedOf('grade')[0],
-          (selectedOf('skills').length + customSkills.length), selectedOf('goals').length, selectedOf('interests').length,
+          (selectedOf('skills').length + customSkills.length),
+          choicesWithOther('goals', goalOtherInput).length, choicesWithOther('interests', interestOtherInput).length,
         ].filter(Boolean).length;
         const pct = Math.round((filled / 6) * 100);
         progressPercent.textContent = pct + '%';
@@ -235,16 +263,24 @@ export default function profileForm() {
         renderCustom();
         updateProgress();
       }
-      root.querySelector('#addSkillBtn').addEventListener('click', () => {
-        skillAdd.hidden = false;
-        customSkillInput.focus();
+      form.querySelectorAll('[data-other-toggle]').forEach((button) => {
+        const panel = root.querySelector('#' + button.getAttribute('aria-controls'));
+        const input = panel.querySelector('input');
+        button.addEventListener('click', () => {
+          const expand = panel.hidden;
+          setOtherExpanded(panel, expand);
+          if (expand) input.focus();
+        });
+        input.addEventListener('keydown', (event) => {
+          if (event.key !== 'Escape') return;
+          setOtherExpanded(panel, false);
+          button.focus();
+        });
       });
+      goalOtherInput.addEventListener('input', updateProgress);
+      interestOtherInput.addEventListener('input', updateProgress);
       customSkillInput.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') { e.preventDefault(); addCustomSkill(); }
-        if (e.key === 'Escape') { skillAdd.hidden = true; }
-      });
-      customSkillInput.addEventListener('blur', () => {
-        if (!customSkillInput.value.trim()) skillAdd.hidden = true;
       });
       customSkillsBox.addEventListener('click', (e) => {
         const btn = e.target.closest('.custom-del');
@@ -306,7 +342,7 @@ export default function profileForm() {
       form.addEventListener('click', (e) => {
         const btn = e.target.closest('.chip-opt');
         if (!btn) return;
-        if (btn.id === 'addSkillBtn') return;
+        if (btn.hasAttribute('data-other-toggle')) return;
         const group = btn.closest('.chip-select');
         if (!group) return;
         const name = group.dataset.group;
@@ -326,6 +362,10 @@ export default function profileForm() {
         schoolInput.value = ''; majorInput.value = '';
         form.querySelectorAll('.chip-opt.on').forEach((b) => b.classList.remove('on'));
         customSkills = [];
+        customSkillInput.value = '';
+        setOtherExpanded(customSkillInput.parentElement, false);
+        restoreOther(goalOtherInput, [], GOALS);
+        restoreOther(interestOtherInput, [], INTERESTS);
         followupDraft.clear();
         renderCustom();
         renderFollowups();
@@ -342,7 +382,11 @@ export default function profileForm() {
         setChips('skills', d.skills || []);
         setChips('goals', d.goals || []);
         setChips('interests', d.interests || []);
+        restoreOther(goalOtherInput, d.goals, GOALS);
+        restoreOther(interestOtherInput, d.interests, INTERESTS);
         customSkills = [...(d.customSkills || [])];
+        customSkillInput.value = '';
+        setOtherExpanded(customSkillInput.parentElement, false);
         followupDraft = new Map(Object.entries(d.followups || {}));
         renderCustom();
         renderFollowups();
@@ -366,8 +410,8 @@ export default function profileForm() {
         const major = majorInput.value.trim();
         const grade = selectedOf('grade')[0] || '';
         const skills = [...new Set([...selectedOf('skills'), ...customSkills])];
-        const goals = selectedOf('goals');
-        const interests = selectedOf('interests');
+        const goals = choicesWithOther('goals', goalOtherInput);
+        const interests = choicesWithOther('interests', interestOtherInput);
         const followups = Object.fromEntries(collectFollowups().filter(([, answers]) => answers.length));
 
         schoolGroup.classList.toggle('err', startResearch && !school);
