@@ -13,6 +13,7 @@ import { competitionCard, bindCards, esc } from '../components/competitionCard.j
 import { toast } from '../components/toast.js';
 import { store } from '../store.js';
 import { go } from '../router.js';
+import { bindCustomCompetitions, customCompetitionForm } from '../components/customCompetitions.js';
 
 let kw = '';
 
@@ -20,8 +21,9 @@ function gridHTML(list) {
   if (!list.length) {
     return `<div class="empty">
       <div class="empty-icon">🔍</div>
-      <h3>没找到，换个关键词试试</h3>
-      <p>可以试试竞赛简称或别名，比如「数模」「互联网+」「挑战杯」。</p>
+      <h3>公共竞赛库里没找到</h3>
+      <p>可以换个关键词，也可以补充这项竞赛。校内未公开的比赛可保存为私有竞赛。</p>
+      <button class="btn btn-primary" type="button" data-add-competition>补充这项竞赛</button>
     </div>`;
   }
   return list.map((c, i) => competitionCard(c, { index: i })).join('');
@@ -69,8 +71,10 @@ export default function competitionList(ctx) {
       <button class="search-clear${kw ? ' show' : ''}" id="kwClear" type="button" aria-label="清空">×</button>
     </div>
     <div class="toolbar-count" id="kwCount">${countText(list.length, total)}</div>
+    <button class="btn btn-ghost" id="addCompetition" type="button" data-add-competition>补充竞赛</button>
   </div>
 
+  ${customCompetitionForm}
   <div class="comp-grid" id="grid">${gridHTML(list)}</div>
 </div>`,
 
@@ -79,6 +83,8 @@ export default function competitionList(ctx) {
       const clear = root.querySelector('#kwClear');
       const grid = root.querySelector('#grid');
       const cnt = root.querySelector('#kwCount');
+      bindCustomCompetitions(root, input);
+      if (ctx.query.add === '1' && store.token && store.token !== 'demo-token') root.querySelector('#addCompetition').click();
 
       const refresh = () => {
         const q = input.value.trim();
@@ -91,11 +97,11 @@ export default function competitionList(ctx) {
 
       input.addEventListener('input', refresh);
       input.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape') { input.value = ''; refresh(); }
+        if (e.key === 'Escape') { input.value = ''; input.dispatchEvent(new Event('input')); }
       });
       clear.addEventListener('click', () => {
         input.value = '';
-        refresh();
+        input.dispatchEvent(new Event('input'));
         input.focus();
       });
 

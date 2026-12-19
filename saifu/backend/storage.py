@@ -40,6 +40,13 @@ CREATE TABLE IF NOT EXISTS match_history (
 );
 CREATE INDEX IF NOT EXISTS idx_match_owner ON match_history(owner);
 
+CREATE TABLE IF NOT EXISTS custom_competitions (
+    competition_id TEXT PRIMARY KEY,
+    collection TEXT NOT NULL,
+    record TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_custom_collection ON custom_competitions(collection);
+
 CREATE TABLE IF NOT EXISTS quota (
     client_key TEXT PRIMARY KEY,
     used       INTEGER NOT NULL DEFAULT 0,
@@ -81,6 +88,22 @@ class Storage:
         with self._lock:
             rows = self._conn.execute("SELECT record FROM match_history WHERE owner=?", (owner,)).fetchall()
         return [json.loads(row["record"]) for row in rows]
+
+    def save_custom_competition(self, collection, record):
+        with self._lock, self._conn:
+            self._conn.execute("INSERT INTO custom_competitions VALUES (?, ?, ?)",
+                               (record["id"], collection, json.dumps(record, ensure_ascii=False)))
+
+    def list_custom_competitions(self, collection):
+        with self._lock:
+            rows = self._conn.execute("SELECT record FROM custom_competitions WHERE collection=?", (collection,)).fetchall()
+        return [json.loads(row['record']) for row in rows]
+
+    def get_custom_competition(self, collection, competition_id):
+        with self._lock:
+            row = self._conn.execute("SELECT record FROM custom_competitions WHERE collection=? AND competition_id=?",
+                                     (collection, competition_id)).fetchone()
+        return json.loads(row['record']) if row else None
 
     def save_task(self, task_id, status="queued", result=None, error=None, created_at=None):
         created_at = created_at or datetime.now().isoformat()

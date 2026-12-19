@@ -885,3 +885,9 @@
 .match-progress li { padding: 4px 0; overflow-wrap: anywhere; }
 .match-progress time { margin-right: 10px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .nav-match-status { margin-left: 4px; font-size: .7em; color: var(--brand); }
+.custom-competition-panel { margin: 16px 0; padding: 16px; border: 1px solid var(--border); border-radius: var(--r); }
+.custom-competition-panel h2 { margin: 0 0 12px; }
+.custom-competition-panel label { display: grid; gap: 6px; margin-bottom: 10px; }
+.custom-competition-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 8px 16px; }
+.custom-competition-item { padding-block: 10px; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
+.custom-competition-item p { white-space: pre-wrap; }

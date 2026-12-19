@@ -24,7 +24,7 @@ from services.ai_client import ServerAPIExhausted
 from services.budget import get_budget_status, is_bankrupt, call_ctx_type, call_ctx_admin, get_analytics
 from services.ics_export import competitions_to_events, build_ics
 from services.planning import PlanGenerationError, generate_plan, get_competition
-from services import match_history
+from services import custom_competitions, match_history
 from services.schemas import ImportResearchInput, PlanInput, ProfileInput, TargetResearchInput
 from storage import get_storage
 
@@ -690,7 +690,12 @@ class IcsExportInput(BaseModel):
 async def create_plan(body: PlanInput, request: Request):
     """按 competitionId 生成竞赛规划（正式模式调用 DeepSeek，演示模式用本地素材）。"""
     await _require_public_or_admin(request)
-    competition = get_competition(body.competitionId)
+    competition_id = str(body.competitionId)
+    if competition_id.startswith("custom-"):
+        owner = await _competition_owner(request)
+        competition = await _custom_call(custom_competitions.get, owner, competition_id)
+    else:
+        competition = get_competition(competition_id)
     if not competition:
         raise HTTPException(status_code=404, detail="竞赛不存在")
 
@@ -708,6 +713,43 @@ async def create_plan(body: PlanInput, request: Request):
             **plan,
         },
     }
+
+
+async def _competition_owner(request):
+    if not request.headers.get("authorization"):
+        raise HTTPException(401, "请先登录后再管理自定义竞赛")
+    return await match_history.match_owner(request)
+
+
+async def _custom_call(operation, *args):
+    try:
+        return await asyncio.to_thread(operation, *args)
+    except Exception as exc:
+        logging.getLogger(__name__).warning("Custom competition storage unavailable (%s)", type(exc).__name__)
+        raise HTTPException(503, "自定义竞赛暂时无法保存或读取，请稍后重试") from exc
+
+
+@app.get("/api/custom-competitions")
+async def private_competitions(request: Request):
+    owner = await _competition_owner(request)
+    return {"success": True, "items": await _custom_call(custom_competitions.list_records, owner)}
+
+
+@app.post("/api/custom-competitions")
+async def submit_custom_competition(body: custom_competitions.CompetitionInput, request: Request):
+    await _require_public_or_admin(request)
+    owner = await _competition_owner(request)
+    if body.destination == "review" and not body.organizer and not body.url:
+        raise HTTPException(422, "请至少填写主办单位或公开链接，便于管理员核实")
+    record = await _custom_call(custom_competitions.save, owner, body)
+    return {"success": True, "item": record}
+
+
+@app.get("/api/admin/competition-submissions")
+async def competition_submissions(request: Request):
+    if not _is_admin_request(request):
+        raise HTTPException(401, "请先登录管理面板")
+    return {"success": True, "items": await _custom_call(custom_competitions.list_records, "pending")}
 
 
 @app.post("/api/export/ics")

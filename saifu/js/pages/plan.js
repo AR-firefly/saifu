@@ -35,7 +35,8 @@ export function toStoredPlan(raw, competition) {
 }
 
 function savedPlans() {
-  return (store.plans || []).filter((p) => p && p.source === PLAN_SOURCE);
+  return (store.plans || []).filter((p) => p && p.source === PLAN_SOURCE &&
+    (!String(p.id).startsWith('custom-') || (p.owner && p.owner === store.user?.username)));
 }
 
 function detailHTML(p) {
