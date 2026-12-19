@@ -3,6 +3,7 @@ import unittest
 
 from pydantic import ValidationError
 
+from match.engine import _build_profile_text
 from services.schemas import ProfileInput
 
 
@@ -38,12 +39,13 @@ class TestProfileInput(unittest.TestCase):
             "goals": ["保研加分"],
             "interests": ["计算机 / 技术"],
             "customSkills": ["摄影"],
-            "followups": {"编程开发": ["Python"]},
+            "followups": {"编程开发": ["Python", "Kotlin"]},
         })
 
         self.assertEqual(profile.skills, "编程开发")
         self.assertEqual(profile.goals, ["保研加分"])
         self.assertEqual(profile.interests, "计算机 / 技术")
+        self.assertIn("技能追问: 编程开发：Python、Kotlin", _build_profile_text(profile.model_dump()))
 
     def test_legacy_string_values(self):
         profile = ProfileInput.model_validate({
@@ -55,6 +57,7 @@ class TestProfileInput(unittest.TestCase):
         self.assertEqual(profile.skills, "Python")
         self.assertEqual(profile.goals, ["求职直通"])
         self.assertEqual(profile.interests, "算法")
+        self.assertNotIn("技能追问", _build_profile_text(profile.model_dump()))
 
     def test_single_string_alias(self):
         profile = ProfileInput.model_validate({

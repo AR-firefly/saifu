@@ -46,12 +46,10 @@ function chipGroup(name, options, selected, single) {
     `</div>`;
 }
 
-let customSkills = [];
-let submitting = false; // 模块级：store.setProfile 会同步重渲染，提交锁要跨渲染保留
+let activeAction = ''; // store.setProfile 会同步重渲染，操作状态要跨渲染保留
 
 export default function profileForm() {
   const p = store.profile || {};
-  customSkills = p.customSkills || [];
 
   return {
     title: '填写画像',
@@ -144,7 +142,10 @@ export default function profileForm() {
     </div>
 
     <div class="form-actions">
-      <button class="btn btn-primary" type="submit">🔍 开始调研 →</button>
+      <div class="profile-action-buttons">
+        <button class="btn btn-ghost" type="button" id="saveProfile">保存画像</button>
+        <button class="btn btn-primary" type="submit" id="startResearch">🔍 开始调研 →</button>
+      </div>
       <p class="form-note">提交后 AI 开始调研，约 30~60 秒。</p>
     </div>
   </form>
@@ -164,6 +165,13 @@ export default function profileForm() {
       const customSkillInput = root.querySelector('#customSkillInput');
       const progressPercent = root.querySelector('#progressPercent');
       const progressFill = root.querySelector('#progressFill');
+      let customSkills = [...(p.customSkills || [])];
+      let followupDraft = new Map(Object.entries(p.followups || {}));
+      let edited = false;
+      form.addEventListener('input', () => { edited = true; });
+      form.addEventListener('click', (event) => {
+        if (event.target.closest('.chip-opt, .custom-del, .school-item, #clearBtn, #draftBtn')) edited = true;
+      });
 
       const selectedOf = (name) =>
         Array.from(form.querySelectorAll(`[data-group="${name}"] .chip-opt.on`)).map((b) => b.dataset.value).filter(Boolean);
@@ -187,15 +195,27 @@ export default function profileForm() {
       }
 
       // ── 动态追问：按选中的技能方向渲染 ──
+      function collectFollowups() {
+        return Array.from(followupsBox.querySelectorAll('.followup')).map((block) => {
+          const options = Array.from(block.querySelectorAll('.chip-opt.on'), (button) => button.dataset.value);
+          const other = block.querySelector('.followup-other').value.trim();
+          return [block.dataset.skill, [...new Set(other ? [...options, other] : options)]];
+        });
+      }
+
       function renderFollowups() {
         const selected = selectedOf('skills');
         followupsBox.innerHTML = selected.map((skill) => {
           const fu = SKILL_FOLLOWUPS[skill];
           if (!fu) return '';
-          const prev = (store.profile?.followups || {})[skill] || [];
+          const prev = followupDraft.get(skill) || [];
+          const other = prev.filter((value) => !fu.options.includes(value)).join('、');
           return `<div class="followup" data-skill="${esc(skill)}">
             <label class="form-label">追问：${fu.q}</label>
             ${chipGroup('fu:' + skill, fu.options, prev, fu.single)}
+            <label class="form-hint followup-other-label">其他（选填）
+              <input class="input followup-other" type="text" maxlength="120" value="${esc(other)}">
+            </label>
           </div>`;
         }).join('');
       }
@@ -275,6 +295,7 @@ export default function profileForm() {
         if (!item) return;
         e.preventDefault();
         schoolInput.value = item.dataset.school;
+        edited = true;
         schoolDrop.classList.remove('open');
         schoolGroup.classList.remove('err');
         updateProgress();
@@ -293,7 +314,10 @@ export default function profileForm() {
         if (isSingle) { group.querySelectorAll('.chip-opt').forEach((b) => b.classList.remove('on')); btn.classList.add('on'); }
         else { btn.classList.toggle('on'); }
         if (name === 'grade') gradeGroup.classList.remove('err');
-        if (name === 'skills') renderFollowups();
+        if (name === 'skills') {
+          for (const [skill, answers] of collectFollowups()) followupDraft.set(skill, answers);
+          renderFollowups();
+        }
         updateProgress();
       });
 
@@ -302,6 +326,7 @@ export default function profileForm() {
         schoolInput.value = ''; majorInput.value = '';
         form.querySelectorAll('.chip-opt.on').forEach((b) => b.classList.remove('on'));
         customSkills = [];
+        followupDraft.clear();
         renderCustom();
         renderFollowups();
         schoolGroup.classList.remove('err'); majorGroup.classList.remove('err'); gradeGroup.classList.remove('err');
@@ -310,14 +335,15 @@ export default function profileForm() {
       });
       root.querySelector('#draftBtn').addEventListener('click', () => {
         const d = store.profile;
-        if (!d || !(d.school || d.major || d.grade)) { toast('还没有可恢复的草稿', 'err'); return; }
+        if (!d) { toast('还没有可恢复的草稿', 'err'); return; }
         schoolInput.value = d.school || '';
         majorInput.value = d.major || '';
         setChips('grade', [d.grade]);
         setChips('skills', d.skills || []);
         setChips('goals', d.goals || []);
         setChips('interests', d.interests || []);
-        customSkills = d.customSkills || [];
+        customSkills = [...(d.customSkills || [])];
+        followupDraft = new Map(Object.entries(d.followups || {}));
         renderCustom();
         renderFollowups();
         updateProgress();
@@ -325,94 +351,91 @@ export default function profileForm() {
       });
 
       // ── 提交 ──
-      function setSubmittingView(busy) {
-        const btn = root.querySelector('#profileForm .btn-primary');
-        if (!btn) return;
-        btn.disabled = busy;
-        btn.textContent = busy ? '正在提交…' : '🔍 开始调研 →';
+      function updateActionButtons() {
+        const save = root.querySelector('#saveProfile');
+        const research = root.querySelector('#startResearch');
+        if (!save || !research) return;
+        save.disabled = research.disabled = Boolean(activeAction);
+        save.textContent = activeAction === 'save' ? '正在保存…' : '保存画像';
+        research.textContent = activeAction === 'research' ? '正在提交…' : '🔍 开始调研 →';
       }
 
-      form.addEventListener('submit', async (e) => {
-        e.preventDefault();
-        if (submitting) return;
+      async function saveProfile(startResearch) {
+        if (activeAction) return;
         const school = schoolInput.value.trim();
         const major = majorInput.value.trim();
         const grade = selectedOf('grade')[0] || '';
-        const skills = selectedOf('skills').concat(customSkills);
+        const skills = [...new Set([...selectedOf('skills'), ...customSkills])];
         const goals = selectedOf('goals');
         const interests = selectedOf('interests');
-        const followupData = {};
-        form.querySelectorAll('[data-group^="fu:"]').forEach((g) => {
-          const skill = g.dataset.group.slice(3);
-          const vals = Array.from(g.querySelectorAll('.chip-opt.on')).map((b) => b.dataset.value);
-          if (vals.length) followupData[skill] = vals;
-        });
+        const followups = Object.fromEntries(collectFollowups().filter(([, answers]) => answers.length));
 
-        schoolGroup.classList.toggle('err', !school);
-        majorGroup.classList.toggle('err', !major);
-        gradeGroup.classList.toggle('err', !grade);
-        if (!school || !major || !grade) {
+        schoolGroup.classList.toggle('err', startResearch && !school);
+        majorGroup.classList.toggle('err', startResearch && !major);
+        gradeGroup.classList.toggle('err', startResearch && !grade);
+        if (startResearch && (!school || !major || !grade)) {
           toast('还有必填项没填（学校 / 专业 / 年级）', 'err');
           const firstErr = form.querySelector('.form-group.err');
           if (firstErr) firstErr.scrollIntoView({ block: 'center', behavior: 'smooth' });
           return;
         }
 
-        const profileData = { school, major, grade, skills, goals, interests, customSkills, followups: followupData };
-        submitting = true;
-        setSubmittingView(true);
+        const profileData = { school, major, grade, skills, goals, interests, customSkills, followups };
+        const token = store.token;
+        const page = location.hash;
+        activeAction = startResearch ? 'research' : 'save';
+        updateActionButtons();
 
         try {
           store.setProfile(profileData); // 本地先存一份，云端失败也有草稿
-          setSubmittingView(true); // setProfile 会重渲染页面，给新的提交按钮恢复禁用态
-          if (store.isLoggedIn) {
+          if (token && token !== 'demo-token') {
             const res = await put('/api/profile', { profile: profileData });
             if (res.ok) {
-              toast('画像已保存到云端，AI 开始调研…');
+              toast('画像已保存到云端');
             } else {
               toast('已保存到本机，但云端同步失败：' + res.error, 'err');
             }
           } else {
-            toast('画像已保存（未登录，仅保存在本机）');
+            toast('画像已保存在本机');
           }
 
+          if (!startResearch || location.hash !== page || store.token !== token) return;
           const matchRes = await submitMatch(profileData);
+          if (location.hash !== page || store.token !== token) return;
           if (!matchRes.ok || !matchRes.data?.task_id) {
             toast('提交调研失败：' + (matchRes.error || '没有拿到任务编号'), 'err');
             return;
           }
           go('/match', { task_id: matchRes.data.task_id });
         } finally {
-          submitting = false;
-          setSubmittingView(false);
+          activeAction = '';
+          updateActionButtons();
         }
+      }
+
+      root.querySelector('#saveProfile').addEventListener('click', () => saveProfile(false));
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        saveProfile(true);
       });
 
       renderCustom();
       renderFollowups();
       updateProgress();
+      updateActionButtons();
 
       // ── 登录态下从云端拉画像（换电脑登录画像不丢）──
       async function loadCloudProfile() {
-        if (!store.isLoggedIn) return;
+        const token = store.token;
+        if (!token || token === 'demo-token') return;
         // 本地已有画像就不再拉云端：登录/上次同步已写入 store，
         // 若此时再 setProfile 会触发 emit→render→loadCloudProfile 无限重渲染。
         if (store.profile && typeof store.profile === 'object' && Object.keys(store.profile).length) return;
         const res = await get('/api/profile');
-        if (!res.ok) return;
+        if (!res.ok || !form.isConnected || edited || store.token !== token) return;
         const cp = res.data && res.data.profile;
         if (!cp || typeof cp !== 'object') return;
-        schoolInput.value = cp.school || '';
-        majorInput.value = cp.major || '';
-        setChips('grade', [cp.grade]);
-        setChips('skills', cp.skills || []);
-        setChips('goals', cp.goals || []);
-        setChips('interests', cp.interests || []);
-        customSkills = cp.customSkills || [];
         store.setProfile(cp);
-        renderCustom();
-        renderFollowups();
-        updateProgress();
       }
       loadCloudProfile();
     },

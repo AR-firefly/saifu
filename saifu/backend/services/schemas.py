@@ -8,7 +8,7 @@ Pydantic 校验模型 —— 画像入参校验 + 对 LLM 返回的竞赛条目�
 
 这里的 validate_competitions() 做三件事：丢空条目、强转/夹取 match_score、补齐默认字段。
 """
-from typing import Any, Optional
+from typing import Annotated, Any, Optional
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 
@@ -77,7 +77,7 @@ class ProfileInput(BaseModel):
     """画像入参：规范字段为 school/major/grade/skills/goal/interest，兼容旧字段。
 
     规范字段见任务书；旧的 goals/interests 仍可提交，规范字段存在时优先。
-    归一化后仍落入既有内部字段，匹配引擎与 prompt 无需改动。
+    技能追问是可选字段，旧版调用可省略。
     """
 
     school: Optional[str] = ""
@@ -87,6 +87,10 @@ class ProfileInput(BaseModel):
         default="", validation_alias=AliasChoices("interest", "interests")
     )
     skills: Optional[str] = ""
+    followups: dict[
+        Annotated[str, Field(min_length=1, max_length=50)],
+        Annotated[list[Annotated[str, Field(min_length=1, max_length=120)]], Field(max_length=10)],
+    ] = Field(default_factory=dict, max_length=20)
     tech_directions: Optional[list] = []
     tools: Optional[list] = []
     other_skills: Optional[str] = ""
