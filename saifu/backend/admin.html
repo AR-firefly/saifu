@@ -110,6 +110,21 @@
   <!-- 摘要卡片 -->
   <div class="card-grid" id="summaryCards"></div>
 
+  <section class="section">
+    <h2>待核验竞赛</h2>
+    <div class="section-b" id="competitionSubmissions">正在读取补充记录…</div>
+  </section>
+
+  <section class="section">
+    <h2>发布系统公告</h2>
+    <form class="section-b" id="announcementForm" style="display:grid;gap:8px">
+      <label>公告标题 <input name="title" type="text" maxlength="100" required></label>
+      <label style="display:grid;gap:4px">公告内容<textarea name="body" rows="4" maxlength="2000" required></textarea></label>
+      <div><button class="btn-refresh" type="submit">发布公告</button></div>
+      <p id="announcementStatus" role="status"></p>
+    </form>
+  </section>
+
   <!-- 按类型 -->
   <div class="section">
     <div class="section-h">📋 按调用类型统计</div>
@@ -189,8 +204,74 @@ async function loadData() {
     }
     const d = await resp.json();
     render(d);
+    loadCompetitionSubmissions();
   } catch(e) {
     document.getElementById('statusBar').innerHTML = '<div class="dot dead"></div><div><div class="status-text">无法连接</div><div class="status-meta">' + e.message + '</div></div>';
+  }
+}
+
+async function loadCompetitionSubmissions() {
+  const panel = document.getElementById('competitionSubmissions');
+  try {
+    const response = await fetch('/api/admin/competition-submissions', {headers: {'Authorization': 'Bearer ' + getAdminToken()}});
+    if (!response.ok) throw new Error('HTTP ' + response.status);
+    const {items} = await response.json();
+    panel.replaceChildren();
+    if (!items.length) { panel.textContent = '暂无待核验竞赛'; return; }
+    for (const item of items) {
+      const entry = document.createElement('details');
+      const heading = document.createElement('summary');
+      heading.textContent = `${item.name} · ${new Date(item.created_at * 1000).toLocaleString('zh-CN')}`;
+      const form = document.createElement('form');
+      form.style.display = 'grid';
+      form.style.gap = '8px';
+      const hint = document.createElement('p');
+      hint.textContent = '核实并补全可公开的信息。发布后，提交者的私有副本会收到更新提示。';
+      form.append(hint);
+      const fields = {name: '竞赛名称', organizer: '主办单位', timing: '报名或举办时间', fee: '参赛费用',
+        form: '参赛形式', format: '赛制', work_type: '参赛类别', side_events: '其他赛道', url: '公开链接', requirements: '参赛要求'};
+      for (const [key, title] of Object.entries(fields)) {
+        const label = document.createElement('label');
+        label.style.display = 'grid';
+        const input = document.createElement(key === 'requirements' ? 'textarea' : 'input');
+        if (key === 'url') input.type = 'url';
+        input.maxLength = key === 'requirements' ? 1500 : key === 'url' ? 500 : 120;
+        input.required = key === 'name';
+        input.name = key;
+        input.value = item[key] || '';
+        label.append(title, input);
+        form.append(label);
+      }
+      const button = document.createElement('button');
+      button.className = 'btn-refresh';
+      button.textContent = '审核通过并发布';
+      const status = document.createElement('p');
+      status.setAttribute('role', 'status');
+      form.append(button, status);
+      form.addEventListener('submit', async event => {
+        event.preventDefault();
+        if (button.disabled || !confirm('确认将这一版赛事资料发布到公共竞赛面板？')) return;
+        const data = Object.fromEntries(new FormData(form));
+        data.url = data.url.trim() || null;
+        button.disabled = true;
+        try {
+          const result = await fetch(`/api/admin/competition-submissions/${encodeURIComponent(item.id)}/publish`, {
+            method: 'POST', headers: {'Authorization': 'Bearer ' + getAdminToken(), 'Content-Type': 'application/json'}, body: JSON.stringify(data),
+          });
+          const payload = await result.json();
+          if (!result.ok) { status.textContent = typeof payload.detail === 'string' ? payload.detail : '发布失败，请核对填写内容'; return; }
+          await loadCompetitionSubmissions();
+        } catch {
+          status.textContent = '发布失败，请稍后重试';
+        } finally {
+          button.disabled = false;
+        }
+      });
+      entry.append(heading, form);
+      panel.append(entry);
+    }
+  } catch {
+    panel.textContent = '暂时无法读取待核验竞赛';
   }
 }
 
@@ -280,6 +361,35 @@ function render(d) {
     document.getElementById('recentTable').innerHTML = html;
   }
 }
+
+document.getElementById('announcementForm').addEventListener('submit', async event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const button = form.querySelector('button');
+  const status = document.getElementById('announcementStatus');
+  if (button.disabled || !confirm('将这条公告发布到用户的消息页？')) return;
+  button.disabled = true;
+  status.textContent = '正在发布…';
+  try {
+    if (!(await ensureAdminLogin(false))) { status.textContent = '请先登录管理面板'; return; }
+    const data = Object.fromEntries(new FormData(form));
+    const response = await fetch('/api/admin/announcements', {
+      method: 'POST', headers: {'Authorization': 'Bearer ' + getAdminToken(), 'Content-Type': 'application/json'}, body: JSON.stringify(data),
+    });
+    const result = await response.json();
+    if (!response.ok) {
+      if (response.status === 401) clearAdminToken();
+      status.textContent = typeof result.detail === 'string' ? result.detail : '请核对标题和内容后重试';
+      return;
+    }
+    form.reset();
+    status.textContent = '已发布，可在系统设置的消息页查看。';
+  } catch {
+    status.textContent = '发布失败，请稍后重试';
+  } finally {
+    button.disabled = false;
+  }
+});
 
 loadData();
 </script>

@@ -38,13 +38,13 @@ export function competitionCard(c, opt = {}) {
     ? `<div class="card-score">${Math.round(opt.score)}<small>%</small></div>`
     : '';
 
-  const chips = tags.map((t) => `<span class="card-tag ${t.cls}">${t.html}</span>`).join('');
+  const chips = tags.map((t) => `<span class="card-tag ${t.cls}">${esc(t.html)}</span>`).join('');
 
   return `<article class="comp-card${topClass}" tabindex="0" data-id="${esc(c.id)}" role="button" aria-label="${esc(c.name)}">
   ${score}
   <div class="comp-top">
     <h3 class="comp-title">${esc(c.name)}</h3>
-    <span class="comp-idx">${esc(String(c.id).padStart(2, '0'))}</span>
+    <span class="comp-idx">${String(c.id).startsWith('public-') ? '已核验' : esc(String(c.id).padStart(2, '0'))}</span>
   </div>
   ${alt ? `<div class="comp-alt">🏷️ 简称：${esc(alt)}</div>` : ''}
   <div class="comp-chips">${chips}</div>

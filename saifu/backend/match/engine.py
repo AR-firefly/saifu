@@ -230,7 +230,7 @@ def _demo_competitions(profile: dict, kb_matches: list[dict]) -> list[dict]:
     return out
 
 
-def match_competitions(profile: dict, api_key: str | dict | None = None) -> dict:
+def match_competitions(profile: dict, api_key: str | dict | None = None, on_progress=None) -> dict:
     """竞赛匹配主流程。
 
     Args:
@@ -253,8 +253,16 @@ def match_competitions(profile: dict, api_key: str | dict | None = None) -> dict
     #    直接输出本地 A 类知识库结果。默认关闭，仅 SAIFU_DEMO_MODE=1 时生效。──
     if os.environ.get("SAIFU_DEMO_MODE") == "1":
         import time as _time
-        _time.sleep(2.5)
+        if not on_progress:
+            _time.sleep(2.5)
         demo = _demo_competitions(profile, kb_matches)
+        if on_progress:
+            for start in range(0, len(demo), 3):
+                batch = demo[start:start + 3]
+                names = '、'.join(item['name'] for item in batch)
+                on_progress('demo_candidates', f'本地知识库候选 {start + 1}–{start + len(batch)}：{names}')
+                _time.sleep(1.4)
+            on_progress('demo', f'演示模式已从本地知识库整理出 {len(demo)} 条推荐')
         return {
             "success": True,
             "open": demo,
@@ -267,7 +275,19 @@ def match_competitions(profile: dict, api_key: str | dict | None = None) -> dict
         }
 
     # ── 步骤 2: 执行搜索 ──
-    results = search_competitions(queries)
+    if on_progress:
+        on_progress('search', f'已找到 {len(kb_matches)} 条知识库候选，开始执行 {len(queries)} 项检索')
+
+    def show_search_batch(engine, checked, total, found):
+        sources = [{"title": str(item.get("title") or "来源")[:160], "url": item["url"]}
+                   for item in found[-6:] if str(item.get("url", "")).startswith(("https://", "http://"))][-2:]
+        on_progress('search_batch', f'{engine} 已处理 {checked}/{total} 项查询，收集到 {len(found)} 条资料', sources)
+
+    results = search_competitions(queries, on_batch=show_search_batch) if on_progress else search_competitions(queries)
+    if on_progress:
+        sources = [{"title": str(item.get("title") or "来源")[:160], "url": item["url"]}
+                   for item in results if str(item.get("url", "")).startswith(("https://", "http://"))][:3]
+        on_progress('score', f'检索返回 {len(results)} 条资料，正在按画像筛选竞赛', sources)
 
     if not results:
         # 联网搜索失败但有本地知识库结果，返回知识库结果
@@ -329,6 +349,11 @@ def match_competitions(profile: dict, api_key: str | dict | None = None) -> dict
         api_key=api_key,
     )
     open_list = validate_competitions(open_list)
+    if on_progress:
+        on_progress('upcoming', f'已整理 {len(open_list)} 条可报名或待确认候选，正在补查已截止赛事')
+        names = '、'.join(str(item['name']) for item in open_list[:3])
+        if names:
+            on_progress('candidates', f'初筛候选：{names}。接下来会核对报名信息和匹配度。')
 
     # 匹配已截止的竞赛
     closed_prompt = f"""找出报名已截止但非常值得关注的竞赛（供明年规划参考）。
@@ -351,6 +376,8 @@ def match_competitions(profile: dict, api_key: str | dict | None = None) -> dict
         api_key=api_key,
     )
     closed_list = validate_competitions(closed_list)
+    if on_progress:
+        on_progress('verify', '候选名单已整理，正在核对关键信息、去重和排序')
 
     # ── 步骤 4: 常识库修正 ──
     open_list = [enrich_with_facts(m) for m in open_list]

@@ -31,6 +31,11 @@ public class ProfileController {
         return profileService.get(auth);
     }
 
+    @GetMapping("/identity")
+    public Map<String, Object> identity(@RequestHeader(value = "Authorization", required = false) String auth) {
+        return profileService.identity(auth);
+    }
+
     @PutMapping
     public Map<String, Object> save(@RequestHeader(value = "Authorization", required = false) String auth,
                                     @RequestBody ProfileRequest req) {

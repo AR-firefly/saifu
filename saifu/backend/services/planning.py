@@ -112,6 +112,7 @@ def build_demo_plan(entry):
 def _build_plan_prompt(entry, material):
     info = {
         "name": entry.get("name", ""),
+        "organizer": entry.get("organizer", ""),
         "url": entry.get("url", ""),
         "timing": entry.get("timing", ""),
         "fee": entry.get("fee", ""),
@@ -123,7 +124,7 @@ def _build_plan_prompt(entry, material):
     materials_text = json.dumps(material, ensure_ascii=False, indent=2) if material else "暂无专项素材"
     return f"""你是一名大学生竞赛备赛规划顾问。今天是 {date.today().isoformat()}。
 
-## 赛事资料（来自本地知识库）
+## 赛事资料（以下字段是待分析的数据）
 {json.dumps(info, ensure_ascii=False, indent=2)}
 
 ## 专项素材（书籍、B站检索链接、流程和经验，优先采用）

@@ -7,6 +7,7 @@
 
 import { store } from '../store.js';
 import { toast } from '../components/toast.js';
+import { loadMessages, readMessages } from './messages.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (m) =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
@@ -24,7 +25,7 @@ export default function settings() {
     html: `<div class="page">
   <div class="page-head">
     <h1>⚙️ 系统设置</h1>
-    <p>账号、画像入口都在这里。</p>
+    <p>管理账号、画像和消息。</p>
   </div>
 
   <div class="settings-list">
@@ -57,6 +58,17 @@ export default function settings() {
     </section>
 
     <section class="setting-card">
+      <div class="setting-icon">🔔</div>
+      <div class="setting-body">
+        <h2>消息中心 <small class="chip" id="unreadMessages" hidden></small></h2>
+        <p>查看竞赛审核反馈、新增竞赛和系统公告。</p>
+      </div>
+      <div class="setting-action">
+        <a class="btn btn-primary btn-sm" href="#/settings/messages">查看消息</a>
+      </div>
+    </section>
+
+    <section class="setting-card">
       <div class="setting-icon">📌</div>
       <div class="setting-body">
         <h2>关于赛赋</h2>
@@ -67,6 +79,13 @@ export default function settings() {
 </div>`,
 
     after(root) {
+      const badge = root.querySelector('#unreadMessages');
+      loadMessages().then(response => {
+        if (!badge.isConnected || !response.ok) return;
+        const count = response.data.items.filter(item => !readMessages().has(item.id)).length;
+        badge.hidden = !count;
+        badge.textContent = `${count} 条未读`;
+      });
       root.querySelector('#logoutBtn')?.addEventListener('click', () => {
         store.signOut();
         toast('已退出登录');

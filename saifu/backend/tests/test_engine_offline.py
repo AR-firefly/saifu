@@ -9,6 +9,11 @@ class TestMatchFlow(unittest.TestCase):
     def test_full_flow_with_mocked_llm(self):
         profile = {"major": "计算机", "grade": "大二", "skills": "Python", "goals": ["保研加分"]}
         fake_search = [{"title": "蓝桥杯报名", "url": "https://x", "content": "蓝桥杯报名截止2026-12-20"}]
+        events = []
+
+        def fake_search_batch(queries, on_batch):
+            on_batch("Bing", 1, len(queries), fake_search)
+            return fake_search
 
         def fake_llm(messages, **kwargs):
             # 无论 open/closed/review 都返回同一条
@@ -19,13 +24,15 @@ class TestMatchFlow(unittest.TestCase):
                 "official_url": "https://dasai.lanqiao.cn",
             }]
 
-        with patch.object(engine, "search_competitions", return_value=fake_search), \
+        with patch.object(engine, "search_competitions", side_effect=fake_search_batch), \
              patch.object(engine, "call_deepseek_json", side_effect=fake_llm):
-            result = engine.match_competitions(profile)
+            result = engine.match_competitions(profile, on_progress=lambda *event: events.append(event))
 
         self.assertTrue(result["success"])
         self.assertGreater(len(result["open"]), 0)
         self.assertIn("kb_matches_count", result)
+        self.assertEqual([event[0] for event in events], ["search", "search_batch", "score", "upcoming", "candidates", "verify"])
+        self.assertEqual(events[1][2], [{"title": "蓝桥杯报名", "url": "https://x"}])
         # 每条结果都有 match_score（schema 校验已把字符串/越界值规范化）
         for m in result["open"]:
             self.assertTrue(0 <= int(m.get("match_score", 0)) <= 100)

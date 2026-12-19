@@ -13,17 +13,11 @@ import { competitionCard, bindCards, esc } from '../components/competitionCard.j
 import { toast } from '../components/toast.js';
 import { store } from '../store.js';
 import { go } from '../router.js';
+import { bindPrivateCompetitions, loadPublishedCompetitions, openCompetitionPlan, privateCompetitionSection } from '../components/customCompetitions.js';
 
 let kw = '';
 
 function gridHTML(list) {
-  if (!list.length) {
-    return `<div class="empty">
-      <div class="empty-icon">🔍</div>
-      <h3>没找到，换个关键词试试</h3>
-      <p>可以试试竞赛简称或别名，比如「数模」「互联网+」「挑战杯」。</p>
-    </div>`;
-  }
   return list.map((c, i) => competitionCard(c, { index: i })).join('');
 }
 
@@ -52,7 +46,10 @@ export default function competitionList(ctx) {
     title: '竞赛面板',
     html: `<div class="page">
   <div class="page-head">
-    <h1>🏆 竞赛面板</h1>
+    <div class="competition-heading">
+      <h1>🏆 竞赛面板</h1>
+      <a class="btn btn-primary" href="#/competitions/new">＋ 自定义竞赛</a>
+    </div>
     <p>共 ${total} 项 A 类竞赛知识库。按竞赛名、简称或别名搜索；点卡片看全部字段，点「开始规划」直接让它给出备赛路线。</p>
   </div>
 
@@ -71,6 +68,11 @@ export default function competitionList(ctx) {
     <div class="toolbar-count" id="kwCount">${countText(list.length, total)}</div>
   </div>
 
+  <div class="competition-search-empty" id="competitionSearchEmpty"${list.length ? ' hidden' : ''}>
+    <p><strong>公共竞赛库里没找到。</strong> 可以把这项比赛添加为私有竞赛，或提交管理员核验。</p>
+    <button class="btn btn-primary" type="button" data-add-competition data-prefill-search>补充这项竞赛</button>
+  </div>
+  ${privateCompetitionSection}
   <div class="comp-grid" id="grid">${gridHTML(list)}</div>
 </div>`,
 
@@ -79,29 +81,48 @@ export default function competitionList(ctx) {
       const clear = root.querySelector('#kwClear');
       const grid = root.querySelector('#grid');
       const cnt = root.querySelector('#kwCount');
+      const empty = root.querySelector('#competitionSearchEmpty');
+      let published = [];
+      bindPrivateCompetitions(root, input);
+      empty.querySelector('[data-prefill-search]').addEventListener('click', () => go('/competitions/new', {q: input.value.trim()}));
 
       const refresh = () => {
         const q = input.value.trim();
         kw = q;
-        const next = q ? search(q) : all();
+        const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+        const visiblePublic = published.filter(item => words.every(word => `${item.name} ${item.organizer || ''}`.toLowerCase().includes(word)));
+        const next = [...(q ? search(q) : all()), ...visiblePublic];
         grid.innerHTML = gridHTML(next);
-        cnt.innerHTML = countText(next.length, total);
+        cnt.innerHTML = countText(next.length, total + published.length);
+        empty.hidden = next.length > 0;
         clear.classList.toggle('show', q.length > 0);
       };
 
+      loadPublishedCompetitions().then(response => {
+        if (!grid.isConnected || !response.ok) return;
+        published = response.data.items;
+        refresh();
+      });
+
       input.addEventListener('input', refresh);
       input.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape') { input.value = ''; refresh(); }
+        if (e.key === 'Escape') { input.value = ''; input.dispatchEvent(new Event('input')); }
       });
       clear.addEventListener('click', () => {
         input.value = '';
-        refresh();
+        input.dispatchEvent(new Event('input'));
         input.focus();
       });
 
       bindCards(grid, {
         onDetail: (id) => go('/competitions/' + id),
         onPlan: (id) => {
+          const publicItem = published.find(item => item.id === id);
+          if (publicItem) {
+            const button = [...grid.querySelectorAll('[data-action="plan"]')].find(item => item.dataset.id === id);
+            if (button) openCompetitionPlan(publicItem, button);
+            return;
+          }
           if (!store.isLoggedIn) {
             toast('先登录再生成规划');
             go('/login', { next: '#/competitions/' + id });
