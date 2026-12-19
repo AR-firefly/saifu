@@ -7,9 +7,10 @@ import { esc } from './competitionCard.js';
 import { toast } from './toast.js';
 
 const apiPath = '/api/custom-competitions';
+let pendingDraft;
 
 export const customCompetitionForm = `<section class="custom-competition-panel" id="customCompetitionPanel" hidden>
-  <h2>补充竞赛</h2>
+  <h2>自定义竞赛</h2>
   <form id="customCompetitionForm">
     <div class="custom-competition-fields">
       <label>竞赛名称（必填）<input class="input" name="name" required maxlength="120"></label>
@@ -65,24 +66,29 @@ export function bindCustomCompetitions(root, searchInput) {
   panel.closest('.page').addEventListener('click', event => {
     const button = event.target.closest('[data-add-competition]');
     if (!button || !root.contains(button)) return;
-    if (!account) {
-      toast('请登录后保存私有竞赛或提交管理员');
-      go('/login', {next: '#/competitions?add=1' + (searchInput.value.trim() ? '&q=' + encodeURIComponent(searchInput.value.trim()) : '')});
-      return;
-    }
     panel.hidden = false;
-    if (!name.value) name.value = searchInput.value.trim().slice(0, 120);
+    if (account && pendingDraft) {
+      for (const [key, value] of Object.entries(pendingDraft)) form.querySelector(`[name="${key}"]`).value = value;
+      pendingDraft = undefined;
+    }
+    if (button.hasAttribute('data-prefill-search') && !name.value) name.value = searchInput.value.trim().slice(0, 120);
     name.focus();
   });
 
   form.addEventListener('submit', async event => {
     event.preventDefault();
-    if (!account || form.dataset.busy) return;
+    if (form.dataset.busy) return;
     const destination = event.submitter?.value || 'private';
     const data = Object.fromEntries([...new FormData(form)].map(([key, value]) => [key, value.trim()]));
     if (!data.name) { notify('请填写竞赛名称'); return; }
     if (data.url && !/^https?:\/\//i.test(data.url)) { notify('公开链接须以 http:// 或 https:// 开头'); return; }
     if (destination === 'review' && !data.organizer && !data.url) { notify('请至少填写主办单位或公开链接，便于管理员核实'); return; }
+    if (!account) {
+      pendingDraft = data;
+      toast('登录后可继续保存，已填写的内容会带回来');
+      go('/login', {next: '#/competitions?add=1' + (searchInput.value.trim() ? '&q=' + encodeURIComponent(searchInput.value.trim()) : '')});
+      return;
+    }
     form.dataset.busy = '1';
     const buttons = form.querySelectorAll('[type="submit"]');
     buttons.forEach(button => { button.disabled = true; });

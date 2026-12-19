@@ -18,14 +18,6 @@ import { bindCustomCompetitions, customCompetitionForm } from '../components/cus
 let kw = '';
 
 function gridHTML(list) {
-  if (!list.length) {
-    return `<div class="empty">
-      <div class="empty-icon">🔍</div>
-      <h3>公共竞赛库里没找到</h3>
-      <p>可以换个关键词，也可以补充这项竞赛。校内未公开的比赛可保存为私有竞赛。</p>
-      <button class="btn btn-primary" type="button" data-add-competition>补充这项竞赛</button>
-    </div>`;
-  }
   return list.map((c, i) => competitionCard(c, { index: i })).join('');
 }
 
@@ -54,10 +46,14 @@ export default function competitionList(ctx) {
     title: '竞赛面板',
     html: `<div class="page">
   <div class="page-head">
-    <h1>🏆 竞赛面板</h1>
+    <div class="competition-heading">
+      <h1>🏆 竞赛面板</h1>
+      <button class="btn btn-primary" id="addCompetition" type="button" data-add-competition>＋ 自定义竞赛</button>
+    </div>
     <p>共 ${total} 项 A 类竞赛知识库。按竞赛名、简称或别名搜索；点卡片看全部字段，点「开始规划」直接让它给出备赛路线。</p>
   </div>
 
+  ${customCompetitionForm}
   ${dataNote()}
 
   <div class="toolbar">
@@ -71,10 +67,12 @@ export default function competitionList(ctx) {
       <button class="search-clear${kw ? ' show' : ''}" id="kwClear" type="button" aria-label="清空">×</button>
     </div>
     <div class="toolbar-count" id="kwCount">${countText(list.length, total)}</div>
-    <button class="btn btn-ghost" id="addCompetition" type="button" data-add-competition>补充竞赛</button>
   </div>
 
-  ${customCompetitionForm}
+  <div class="competition-search-empty" id="competitionSearchEmpty"${list.length ? ' hidden' : ''}>
+    <p><strong>公共竞赛库里没找到。</strong> 可以把这项比赛添加为私有竞赛，或提交管理员核验。</p>
+    <button class="btn btn-primary" type="button" data-add-competition data-prefill-search>补充这项竞赛</button>
+  </div>
   <div class="comp-grid" id="grid">${gridHTML(list)}</div>
 </div>`,
 
@@ -83,6 +81,7 @@ export default function competitionList(ctx) {
       const clear = root.querySelector('#kwClear');
       const grid = root.querySelector('#grid');
       const cnt = root.querySelector('#kwCount');
+      const empty = root.querySelector('#competitionSearchEmpty');
       bindCustomCompetitions(root, input);
       if (ctx.query.add === '1' && store.token && store.token !== 'demo-token') root.querySelector('#addCompetition').click();
 
@@ -92,6 +91,7 @@ export default function competitionList(ctx) {
         const next = q ? search(q) : all();
         grid.innerHTML = gridHTML(next);
         cnt.innerHTML = countText(next.length, total);
+        empty.hidden = next.length > 0;
         clear.classList.toggle('show', q.length > 0);
       };
 

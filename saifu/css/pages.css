@@ -886,6 +886,9 @@
 .match-progress time { margin-right: 10px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .nav-match-status { margin-left: 4px; font-size: .7em; color: var(--brand); }
 .custom-competition-panel { margin: 16px 0; padding: 16px; border: 1px solid var(--border); border-radius: var(--r); }
+.competition-heading, .competition-search-empty { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 18px; }
+.competition-search-empty { margin: 0 0 16px; padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--r); background: var(--surface-2); }
+.competition-search-empty p { margin: 0; }
 .custom-competition-panel h2 { margin: 0 0 12px; }
 .custom-competition-panel label { display: grid; gap: 6px; margin-bottom: 10px; }
 .custom-competition-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 8px 16px; }
