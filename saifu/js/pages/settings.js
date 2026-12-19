@@ -23,11 +23,9 @@ export default function settings() {
     title: '系统设置',
     nav: 'settings',
     html: `<div class="page">
-  <div class="page-head settings-heading">
-    <div><h1>⚙️ 系统设置</h1><p>管理账号、画像和消息。</p></div>
-    <a class="btn btn-primary settings-messages-link" href="#/settings/messages">
-      <span aria-hidden="true">🔔</span> 消息中心 <small id="unreadMessages" hidden></small>
-    </a>
+  <div class="page-head">
+    <h1>⚙️ 系统设置</h1>
+    <p>管理账号、画像和消息。</p>
   </div>
 
   <div class="settings-list">
@@ -56,6 +54,17 @@ export default function settings() {
       </div>
       <div class="setting-action">
         <a class="btn btn-primary btn-sm" href="#/profile">${hasProfile ? '编辑画像' : '去填写画像'}</a>
+      </div>
+    </section>
+
+    <section class="setting-card">
+      <div class="setting-icon">🔔</div>
+      <div class="setting-body">
+        <h2>消息中心 <small class="chip" id="unreadMessages" hidden></small></h2>
+        <p>查看竞赛审核反馈、新增竞赛和系统公告。</p>
+      </div>
+      <div class="setting-action">
+        <a class="btn btn-primary btn-sm" href="#/settings/messages">查看消息</a>
       </div>
     </section>
 
