@@ -6,6 +6,7 @@ import { store } from '../store.js';
 const ITEMS = [
   { key: 'home', label: '首页', href: '#/' },
   { key: 'profile', label: '填写画像', href: '#/profile' },
+  { key: 'match', label: '我的匹配', href: '#/matches' },
   { key: 'competitions', label: '竞赛面板', href: '#/competitions' },
   { key: 'plans', label: '我的竞赛规划', href: '#/plans' },
   { key: 'settings', label: '系统设置', href: '#/settings' },
@@ -14,7 +15,8 @@ const ITEMS = [
 export function renderNav(activeKey) {
   const links = ITEMS.map((it) => {
     const on = it.key === activeKey ? ' on' : '';
-    return `<a class="nav-link${on}" href="${it.href}">${it.label}</a>`;
+    const status = it.key === 'match' ? '<small class="nav-match-status" hidden></small>' : '';
+    return `<a class="nav-link${on}" href="${it.href}">${it.label}${status}</a>`;
   }).join('');
 
   // 桌面端右侧：登录/注册 或 用户名+退出

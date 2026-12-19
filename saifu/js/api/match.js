@@ -4,6 +4,7 @@
  */
 
 import { get, post } from './client.js';
+import { store } from '../store.js';
 
 export const MATCH_POLL_INTERVAL_MS = 2000;
 export const MATCH_POLL_TIMEOUT_MS = 10 * 60 * 1000;
@@ -27,12 +28,30 @@ export function buildMatchPayload(profile = {}) {
   };
 }
 
-export function submitMatch(profile) {
-  return post('/api/match', buildMatchPayload(profile));
+let guestId;
+function matchOptions() {
+  if (store.token && store.token !== 'demo-token') return {};
+  if (!guestId) {
+    try { guestId = localStorage.getItem('saifu_match_guest'); } catch {}
+    if (!guestId) guestId = crypto.randomUUID();
+    try { localStorage.setItem('saifu_match_guest', guestId); } catch {}
+  }
+  return { auth: false, headers: { 'X-Saifu-Guest': guestId } };
+}
+
+export async function submitMatch(profile) {
+  const result = await post('/api/matches', buildMatchPayload(profile), matchOptions());
+  if (result.ok) window.dispatchEvent(new Event('saifu-match-submitted'));
+  return result;
+}
+
+export function listMatchHistory() {
+  return get('/api/matches', matchOptions());
 }
 
 export function getMatchTask(taskId) {
-  return get('/api/match/' + encodeURIComponent(taskId));
+  const legacy = /^[\da-f]{8}$/i.test(taskId);
+  return get((legacy ? '/api/match/' : '/api/matches/') + encodeURIComponent(taskId), legacy ? {} : matchOptions());
 }
 
 function abortError() {
@@ -78,7 +97,9 @@ export async function pollMatchTask(taskId, {
     }
 
     const data = res.data || {};
-    if (data.status === 'error') {
+    if (typeof onStatus === 'function') onStatus(data);
+
+    if (data.status === 'error' || data.status === 'interrupted') {
       const err = new Error(data.error || '调研失败，请重试');
       err.code = 'TASK_ERROR';
       throw err;
@@ -90,7 +111,6 @@ export async function pollMatchTask(taskId, {
     }
     if (data.status === 'done') return data.result ?? null;
 
-    if (typeof onStatus === 'function') onStatus(data);
     if (Date.now() - startedAt >= timeoutMs) {
       const err = new Error('调研等待超时，请重试');
       err.code = 'POLL_TIMEOUT';

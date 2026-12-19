@@ -74,7 +74,7 @@ export default function matchResult(ctx = {}) {
     <div class="empty-icon">📝</div>
     <h3>还没有调研任务</h3>
     <p>先填写画像，提交后这里会显示对应的调研结果。</p>
-    <p style="margin-top:14px"><a class="btn btn-primary" href="#/profile">去填写画像</a></p>
+    <p style="margin-top:14px"><a class="btn btn-primary" href="#/matches">查看我的匹配</a></p>
   </div>
 </div>`,
     };
@@ -86,14 +86,19 @@ export default function matchResult(ctx = {}) {
     html: `<div class="page">
   <div class="page-head">
     <h1>🎯 AI 调研结果</h1>
-    <p>根据你的画像，AI 挑出了适合你的竞赛，按「可报名 / 已截止」分类展示。</p>
+    <p id="matchProfileSummary"></p>
+    <a href="#/matches">查看全部匹配记录</a>
   </div>
 
   <div class="match-loading" id="matchLoading">
     <div class="spinner"></div>
     <p id="matchStatus">任务已提交，正在等待调研结果…</p>
-    <p class="form-hint">任务编号：<code>${esc(taskId)}</code></p>
+    <button class="btn btn-ghost" id="backgroundMatch" type="button">后台继续</button>
   </div>
+
+  <section class="match-progress" id="matchProgress" hidden>
+    <h2>调研进度</h2><ol id="matchTimeline" aria-live="polite"></ol>
+  </section>
 
   <div class="match-error" id="matchError" hidden>
     <div class="empty">
@@ -113,6 +118,31 @@ export default function matchResult(ctx = {}) {
       const errorBox = root.querySelector('#matchError');
       const resultBox = root.querySelector('#matchResult');
       const retryBtn = root.querySelector('#retryBtn');
+      const progress = root.querySelector('#matchProgress');
+      const timeline = root.querySelector('#matchTimeline');
+      const profileSummary = root.querySelector('#matchProfileSummary');
+      let snapshot = profile;
+      let stageCount = -1;
+      root.querySelector('#backgroundMatch').addEventListener('click', () => {
+        toast('调研会在后台继续，可从「我的匹配」返回');
+        go('/matches');
+      });
+
+      function showProgress(task) {
+        if (task.profile) {
+          snapshot = task.profile;
+          profileSummary.textContent = [snapshot.school, snapshot.major, snapshot.grade].filter(Boolean).join(' · ');
+        }
+        const stages = task.progress || [];
+        if (!stages.length || stages.length === stageCount) return;
+        stageCount = stages.length;
+        progress.hidden = false;
+        timeline.innerHTML = stages.map(({ message, sources }) => {
+          const links = (sources || []).filter(source => /^https?:\/\//i.test(source.url));
+          const list = links.length ? `<ul>${links.map(source => `<li><a href="${esc(source.url)}" target="_blank" rel="noopener noreferrer">${esc(source.title)}</a></li>`).join('')}</ul>` : '';
+          return `<li>${esc(message)}${list}</li>`;
+        }).join('');
+      }
 
       if (taskId) {
         let pollAbort = null;
@@ -146,13 +176,14 @@ export default function matchResult(ctx = {}) {
             const result = await pollMatchTask(id, {
               signal: pollAbort.signal,
               onStatus(task) {
+                showProgress(task);
                 if (task.status === 'queued') {
                   const ahead = Number(task.queue_position) || 0;
                   setStatus(ahead > 0
                     ? `正在排队，前面还有 ${ahead} 个任务…`
                     : '已进入队列，正在等待处理…');
                 } else if (task.status === 'processing') {
-                  setStatus('正在分析你的画像并匹配竞赛，预计 30~60 秒…');
+                  setStatus('正在匹配竞赛，通常需要几分钟。你可以离开页面，任务会继续运行。');
                 }
               },
             });
@@ -171,7 +202,7 @@ export default function matchResult(ctx = {}) {
         retryBtn.addEventListener('click', async () => {
           retryBtn.disabled = true;
           try {
-            const res = await submitMatch(profile);
+            const res = await submitMatch(snapshot);
             if (!res.ok || !res.data?.task_id) {
               showError('重新提交失败：' + (res.error || '没有拿到任务编号'));
               return;

@@ -217,7 +217,7 @@ def generate_search_queries(profile: dict) -> list[str]:
     return queries
 
 
-def _search_duckduckgo(queries: list[str]) -> list[dict]:
+def _search_duckduckgo(queries: list[str], on_batch=None) -> list[dict]:
     """DuckDuckGo 搜索 — 用中文区域参数获取中文竞赛结果。"""
     all_results = []
     seen_urls = set()
@@ -235,7 +235,7 @@ def _search_duckduckgo(queries: list[str]) -> list[dict]:
     try:
         with DDGS() as ddgs:
             # 先搜网页 (text)，用中文区域
-            for query in queries:
+            for index, query in enumerate(queries, 1):
                 try:
                     results = list(ddgs.text(
                         query,
@@ -257,6 +257,9 @@ def _search_duckduckgo(queries: list[str]) -> list[dict]:
                 except Exception as e:
                     logger.warning(f"DuckDuckGo text 搜索失败 [{query[:30]}...]: {e}")
                     time.sleep(1)
+                finally:
+                    if on_batch and (index % 4 == 0 or index == len(queries)):
+                        on_batch("DuckDuckGo", index, len(queries), all_results)
 
             # 补充新闻搜索（时间敏感的竞赛信息）
             top_queries = queries[:5]
@@ -289,7 +292,7 @@ def _search_duckduckgo(queries: list[str]) -> list[dict]:
     return all_results
 
 
-def _search_bing(queries: list[str]) -> list[dict]:
+def _search_bing(queries: list[str], on_batch=None) -> list[dict]:
     """Bing 搜索 — 通过 web scraping 获取中文搜索结果。"""
     all_results = []
     seen_urls = set()
@@ -302,7 +305,8 @@ def _search_bing(queries: list[str]) -> list[dict]:
     }
 
     # 只搜最重要的 8 条查询，避免被限速
-    for query in queries[:8]:
+    selected = queries[:8]
+    for index, query in enumerate(selected, 1):
         try:
             url = f"https://www.bing.com/search?q={quote_plus(query)}&setlang=zh-cn&cc=cn"
             resp = httpx.get(url, headers=headers, timeout=10.0, follow_redirects=True)
@@ -337,12 +341,15 @@ def _search_bing(queries: list[str]) -> list[dict]:
         except Exception as e:
             logger.warning(f"Bing 搜索失败 [{query[:30]}...]: {e}")
             time.sleep(1)
+        finally:
+            if on_batch and (index % 4 == 0 or index == len(selected)):
+                on_batch("Bing", index, len(selected), all_results)
 
     logger.info(f"Bing: 收集到 {collected} 条结果（{min(len(queries), 8)} 条查询）")
     return all_results
 
 
-def search_competitions(queries: list[str]) -> list[dict]:
+def search_competitions(queries: list[str], on_batch=None) -> list[dict]:
     """多引擎搜索 — DuckDuckGo + Bing 双引擎，按 URL 去重。
 
     Args:
@@ -351,9 +358,9 @@ def search_competitions(queries: list[str]) -> list[dict]:
     Returns:
         list[dict]: 统一格式的搜索结果 [{"title", "url", "content"}, ...]
     """
-    # 并行搜索两个引擎
-    ddg_results = _search_duckduckgo(queries)
-    bing_results = _search_bing(queries)
+    options = {"on_batch": on_batch} if on_batch else {}
+    ddg_results = _search_duckduckgo(queries, **options)
+    bing_results = _search_bing(queries, **options)
 
     # URL 去重合并，DuckDuckGo 优先
     seen_urls = set()

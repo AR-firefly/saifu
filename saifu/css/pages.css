@@ -877,3 +877,11 @@
 .custom-del:hover { color: var(--danger); }
 .skill-add { margin-top: 8px; }
 .followups { display: flex; flex-direction: column; gap: 12px; margin-bottom: 22px; }
+.match-history { display: grid; gap: 10px; }
+.match-history-row { display: flex; flex-wrap: wrap; gap: 8px 20px; justify-content: space-between; padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--r); color: var(--ink); text-decoration: none; }
+.match-history-row:hover { border-color: var(--brand); }
+.match-history-row span { color: var(--ink-3); }
+.match-progress { margin: 16px 0; padding: 16px; border: 1px solid var(--border); border-radius: var(--r); }
+.match-progress h2 { margin: 0 0 8px; }
+.match-progress li { margin: 5px 0; overflow-wrap: anywhere; }
+.nav-match-status { margin-left: 4px; font-size: .7em; color: var(--brand); }

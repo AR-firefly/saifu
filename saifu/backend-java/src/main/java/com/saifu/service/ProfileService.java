@@ -55,6 +55,14 @@ public class ProfileService {
                 .orElseThrow(() -> new BizException("用户不存在"));
     }
 
+    /** 给匹配服务返回已经验证的账号标识。 */
+    public Map<String, Object> identity(String authHeader) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("success", true);
+        body.put("user_id", requireUser(authHeader).getId());
+        return body;
+    }
+
     /** 读取画像：没填过返回 profile=null */
     public Map<String, Object> get(String authHeader) {
         User user = requireUser(authHeader);

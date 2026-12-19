@@ -36,7 +36,7 @@ export async function request(path, opts = {}) {
   const accountRequest = isAccountPath(path);
   const { method = 'GET', body, auth = true, timeout = accountRequest && !IS_LOCAL ? ACCOUNT_TIMEOUT : TIMEOUT } = opts;
 
-  const headers = { Accept: 'application/json' };
+  const headers = { Accept: 'application/json', ...opts.headers };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
 
   if (auth) {

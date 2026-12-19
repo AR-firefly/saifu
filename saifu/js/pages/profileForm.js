@@ -160,7 +160,7 @@ export default function profileForm() {
         <button class="btn btn-ghost" type="button" id="saveProfile">保存画像</button>
         <button class="btn btn-primary" type="submit" id="startResearch">🔍 开始调研 →</button>
       </div>
-      <p class="form-note">提交后 AI 开始调研，约 30~60 秒。</p>
+      <p class="form-note">调研通常需要几分钟，提交后可在「我的匹配」查看进度。</p>
     </div>
   </form>
 </div>`,

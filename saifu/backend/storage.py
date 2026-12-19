@@ -33,6 +33,13 @@ CREATE TABLE IF NOT EXISTS tasks (
 );
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status, created_at);
 
+CREATE TABLE IF NOT EXISTS match_history (
+    task_id TEXT PRIMARY KEY,
+    owner TEXT NOT NULL,
+    record TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_match_owner ON match_history(owner);
+
 CREATE TABLE IF NOT EXISTS quota (
     client_key TEXT PRIMARY KEY,
     used       INTEGER NOT NULL DEFAULT 0,
@@ -58,6 +65,22 @@ class Storage:
             self._conn.executescript(_SCHEMA)
 
     # ───────────────────────── 任务 ─────────────────────────
+
+    def save_match_history(self, owner: str, record: dict):
+        with self._lock, self._conn:
+            self._conn.execute("INSERT OR REPLACE INTO match_history VALUES (?, ?, ?)",
+                               (record["task_id"], owner, json.dumps(record, ensure_ascii=False)))
+
+    def get_match_history(self, owner: str, task_id: str):
+        with self._lock:
+            row = self._conn.execute("SELECT record FROM match_history WHERE owner=? AND task_id=?",
+                                     (owner, task_id)).fetchone()
+        return json.loads(row["record"]) if row else None
+
+    def list_match_history(self, owner: str):
+        with self._lock:
+            rows = self._conn.execute("SELECT record FROM match_history WHERE owner=?", (owner,)).fetchall()
+        return [json.loads(row["record"]) for row in rows]
 
     def save_task(self, task_id, status="queued", result=None, error=None, created_at=None):
         created_at = created_at or datetime.now().isoformat()

@@ -12,6 +12,7 @@ import uuid
 import time
 import hmac
 import hashlib
+import logging
 import secrets
 from datetime import datetime
 
@@ -23,6 +24,7 @@ from services.ai_client import ServerAPIExhausted
 from services.budget import get_budget_status, is_bankrupt, call_ctx_type, call_ctx_admin, get_analytics
 from services.ics_export import competitions_to_events, build_ics
 from services.planning import PlanGenerationError, generate_plan, get_competition
+from services import match_history
 from services.schemas import ImportResearchInput, PlanInput, ProfileInput, TargetResearchInput
 from storage import get_storage
 
@@ -316,7 +318,43 @@ async def get_match_result(task_id: str):
     }
 
 
-async def _run_match(task_id: str, profile_dict: dict, is_admin: bool = False):
+async def _history_call(operation, *args):
+    try:
+        return await asyncio.to_thread(operation, *args)
+    except Exception as exc:
+        logging.getLogger(__name__).warning("Match history storage unavailable (%s)", type(exc).__name__)
+        raise HTTPException(503, "匹配记录暂时无法访问，请稍后重试") from exc
+
+
+@app.post("/api/matches")
+async def create_saved_match(profile: ProfileInput, request: Request):
+    await _require_public_or_admin(request)
+    owner = await match_history.match_owner(request)
+    data = profile.model_dump()
+    _require_server_key_quota(request, data)
+    task_id = str(uuid.uuid4())
+    record = match_history.new_record(task_id, data)
+    await _history_call(match_history.save, owner, record)
+    asyncio.create_task(_run_match(task_id, data, is_admin=_is_admin_request(request), history=(owner, record)))
+    return {"success": True, "task_id": task_id}
+
+
+@app.get("/api/matches")
+async def saved_matches(request: Request):
+    owner = await match_history.match_owner(request)
+    return {"success": True, "records": await _history_call(match_history.list_records, owner)}
+
+
+@app.get("/api/matches/{task_id}")
+async def saved_match(task_id: uuid.UUID, request: Request):
+    owner = await match_history.match_owner(request)
+    record = await _history_call(match_history.get, owner, str(task_id))
+    if record is None:
+        raise HTTPException(404, "没有找到这次匹配记录")
+    return {"success": True, **record}
+
+
+async def _run_match(task_id: str, profile_dict: dict, is_admin: bool = False, history=None):
     """后台执行匹配任务。"""
     import logging
     # 提取用户 LLM 配置（如有），用后即弃不落盘
@@ -336,15 +374,46 @@ async def _run_match(task_id: str, profile_dict: dict, is_admin: bool = False):
     # 确保调用上下文（端点已设置，这里做兜底）
     call_ctx_admin.set(is_admin)
 
+    def report(stage, message, sources=None):
+        owner, record = history
+        record['status'] = 'processing'
+        record['progress'].append({"stage": stage, "message": message, "sources": sources or []})
+        try:
+            match_history.save(owner, record)
+        except Exception as exc:
+            logging.getLogger(__name__).warning("Match progress could not be saved (%s)", type(exc).__name__)
+
+    async def finish(status, result=None, error=None):
+        if history:
+            owner, record = history
+            count = sum(len(result.get(key, [])) for key in ('open', 'closed')) if result else 0
+            record.update(status=status, result=result, error=error, count=count)
+            try:
+                await _history_call(match_history.save, owner, record)
+            except HTTPException:
+                logging.getLogger(__name__).error("Match %s final status could not be saved", task_id)
+        elif status == 'done':
+            _storage.set_result(task_id, result)
+        else:
+            _storage.set_error(task_id, error)
+
     try:
         # 排队：获取并发槽位
         async with match_semaphore:
-            _storage.update_status(task_id, "processing")
+            if history:
+                await asyncio.to_thread(report, 'profile', '开始读取画像和竞赛知识库')
+            else:
+                _storage.update_status(task_id, "processing")
             # 在线程池中运行同步匹配函数，避免阻塞事件循环
             call_ctx_type.set("match")
-            result = await asyncio.to_thread(match_competitions, profile_dict, api_key=user_llm)
+            if history:
+                result = await asyncio.to_thread(match_competitions, profile_dict, api_key=user_llm, on_progress=report)
+            else:
+                result = await asyncio.to_thread(match_competitions, profile_dict, api_key=user_llm)
         # 生成个性化总结（备赛建议 + 风险提示 + 总体评估）
         try:
+            if history:
+                await asyncio.to_thread(report, 'summary', '推荐名单已整理，正在生成备赛建议')
             call_ctx_type.set("personal_summary")
             top_matches = result.get("open", [])[:5]
             summary_data = await asyncio.to_thread(
@@ -389,11 +458,13 @@ async def _run_match(task_id: str, profile_dict: dict, is_admin: bool = False):
             total_open = len(open_list)
             total_closed = len(closed_list)
             result["summary"] = f"系统为你匹配到 {total_open} 个报名中的竞赛" + (f"和 {total_closed} 个可提前规划的竞赛" if total_closed else "") + f"。建议优先关注 {names_str}，结合你的专业背景和时间安排，选择匹配度最高的 2-3 个竞赛重点准备。"
-        _storage.set_result(task_id, result)
+        await finish('done', result=result)
     except ServerAPIExhausted as e:
-        _storage.set_error(task_id, str(e))
+        await finish('error', error=str(e))
     except Exception as e:
-        _storage.set_error(task_id, str(e) or "匹配服务暂时不可用")
+        if history:
+            logging.getLogger(__name__).exception("Saved match %s failed", task_id)
+        await finish('error', error="匹配服务暂时不可用，请稍后重试" if history else str(e) or "匹配服务暂时不可用")
 
 
 # ── 定期清理过期任务 ──
