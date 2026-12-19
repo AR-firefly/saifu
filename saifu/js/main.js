@@ -34,7 +34,7 @@ const ROUTES = [
   { path: '/plans', page: plan, nav: 'plans', auth: true, title: '我的竞赛规划' },
   { path: '/plans/:id', page: plan, nav: 'plans', auth: true, title: '竞赛规划' },
   { path: '/experience', page: experience, nav: 'experience', title: '经验模块' },
-  { path: '/settings', page: settings, nav: 'settings', auth: true, title: '系统设置' },
+  { path: '/settings', page: settings, nav: 'settings', title: '系统设置' },
   { path: '/settings/messages', page: messages, nav: 'settings', title: '消息' },
 ];
 

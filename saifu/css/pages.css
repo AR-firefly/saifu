@@ -849,6 +849,9 @@
 .setting-body p { margin: 0; font-size: var(--fs-sm); color: var(--ink-2); }
 .setting-body p b { color: var(--ink); }
 .setting-action { flex: none; }
+.settings-heading { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px 18px; }
+.settings-messages-link { white-space: nowrap; }
+.settings-messages-link small { margin-inline-start: 6px; padding: 2px 7px; border-radius: 20px; background: rgba(255, 255, 255, .2); }
 
 /* ── 画像表单：自定义技能（其他）+ 动态追问容器 ── */
 .chip-other { border-style: dashed; color: var(--ink-3); }
