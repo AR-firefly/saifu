@@ -280,13 +280,43 @@ async function loadCompetitionSubmissions() {
       form.addEventListener('change', event => {
         if (['name', 'organizer', 'url'].includes(event.target.name)) previewDuplicates();
       });
-      form.append(duplicates, button, status);
+      const reason = document.createElement('textarea');
+      reason.maxLength = 500;
+      reason.rows = 2;
+      const reasonLabel = document.createElement('label');
+      reasonLabel.style.display = 'grid';
+      reasonLabel.append('不同意原因（会发给提交者）', reason);
+      const rejectButton = document.createElement('button');
+      rejectButton.type = 'button';
+      rejectButton.className = 'btn-refresh';
+      rejectButton.textContent = '不同意发布';
+      form.append(duplicates, button, reasonLabel, rejectButton, status);
+      rejectButton.addEventListener('click', async () => {
+        if (button.disabled || rejectButton.disabled) return;
+        const explanation = reason.value.trim();
+        if (!explanation) { status.textContent = '请填写不同意原因。'; reason.focus(); return; }
+        if (!confirm('确认不同意发布，并把原因发给提交者？')) return;
+        button.disabled = rejectButton.disabled = true;
+        try {
+          const result = await fetch(`/api/admin/competition-submissions/${encodeURIComponent(item.id)}/reject`, {
+            method: 'POST', headers: {'Authorization': 'Bearer ' + getAdminToken(), 'Content-Type': 'application/json'},
+            body: JSON.stringify({reason: explanation}),
+          });
+          const payload = await result.json();
+          if (!result.ok) { status.textContent = typeof payload.detail === 'string' ? payload.detail : '处理失败，请重试'; return; }
+          await loadCompetitionSubmissions();
+        } catch {
+          status.textContent = '处理失败，请稍后重试';
+        } finally {
+          button.disabled = rejectButton.disabled = false;
+        }
+      });
       form.addEventListener('submit', async event => {
         event.preventDefault();
         if (button.disabled) return;
         const data = Object.fromEntries(new FormData(form));
         data.url = data.url.trim() || null;
-        button.disabled = true;
+        button.disabled = rejectButton.disabled = true;
         const inputs = form.querySelectorAll('input, textarea');
         inputs.forEach(input => { input.disabled = true; });
         try {
@@ -301,7 +331,7 @@ async function loadCompetitionSubmissions() {
         } catch {
           status.textContent = '查重或发布失败，请稍后重试';
         } finally {
-          button.disabled = false;
+          button.disabled = rejectButton.disabled = false;
           inputs.forEach(input => { input.disabled = false; });
         }
       });

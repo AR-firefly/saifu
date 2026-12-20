@@ -82,3 +82,21 @@ def test_private_competitions_and_submissions_are_separate(tmp_path, monkeypatch
     assert updated["id"] == original["id"] and updated["updated_from_public"]
     assert updated["name"] == "全国公开设计赛" and updated["format"] == "初赛和决赛"
     assert client.get(api, headers=bob).json()["items"] == []
+
+    waiting = client.post(api, headers=alice, json={"name": "另一个待审核赛", "destination": "review", "organizer": "学校"}).json()["item"]
+    rejection = f"{inbox}/{waiting['submission_id']}/reject"
+    assert client.post(rejection, headers=admin, json={"reason": " "}).status_code == 422
+    assert client.post(rejection, headers=bob, json={"reason": "不公开"}).status_code == 401
+    assert client.post(rejection, headers=admin, json={"reason": "缺少公开赛规"}).status_code == 200
+    rejected = next(record for record in client.get(api, headers=alice).json()["items"] if record["id"] == waiting["id"])
+    assert rejected["status"] == "rejected" and rejected["rejection_reason"] == "缺少公开赛规"
+    assert any(entry["body"] == "缺少公开赛规" for entry in client.get("/api/messages", headers=alice).json()["items"])
+    assert not any(entry["body"] == "缺少公开赛规" for entry in client.get("/api/messages", headers=bob).json()["items"])
+    assert client.delete(f"{api}/{waiting['id']}", headers=bob).status_code == 404
+    assert client.delete(f"{api}/{waiting['id']}", headers=alice).status_code == 200
+    assert client.delete(f"{api}/{original['id']}", headers=alice).status_code == 200
+    assert client.get(f"/api/public-custom-competitions/{public_item['id']}").status_code == 200
+
+    withdrawn = client.post(api, headers=alice, json={"name": "撤回赛", "destination": "review", "organizer": "学校"}).json()["item"]
+    assert client.delete(f"{api}/{withdrawn['id']}", headers=alice).status_code == 200
+    assert client.get(inbox, headers=admin).json()["items"] == []

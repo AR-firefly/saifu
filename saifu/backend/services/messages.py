@@ -25,6 +25,11 @@ def inbox(owner):
     personal = set()
     if owner:
         for record in custom_competitions.list_records(owner):
+            if record.get('status') == 'rejected':
+                items.append({'id': f"review-{record['id']}", 'kind': 'competition',
+                              'title': f"「{record['name']}」未通过审核", 'body': record['rejection_reason'],
+                              'created_at': record['reviewed_at']})
+                continue
             public_id = record.get('public_id')
             if record.get('status') != 'approved' or not public_id:
                 continue

@@ -1,4 +1,4 @@
-import { get, post } from '../api/client.js';
+import { del, get, post } from '../api/client.js';
 import { generatePlan } from '../api/plan.js';
 import { toStoredPlan } from '../pages/plan.js';
 import { store } from '../store.js';
@@ -93,17 +93,35 @@ export function bindPrivateCompetitions(root, searchInput) {
       <h3>${esc(item.name)} <small class="chip">仅自己可见</small> ${item.status === 'pending' ? '<small class="chip">待审核</small>' : ''}</h3>
       <p>${[item.organizer, item.timing, item.fee, item.form].filter(Boolean).map(esc).join(' · ')}</p>
       ${item.requirements ? `<p>${esc(item.requirements)}</p>` : ''}
+      ${item.status === 'rejected' ? `<p><strong>未通过审核</strong> · ${esc(item.rejection_reason)}</p>` : ''}
       ${item.public_id ? `<p>${item.updated_from_public ? '此私有副本已按公开资料更新。' : '管理员已发布补充后的公开版。你可以保留原版，或用公开资料更新这个副本。'}
         <a href="#/competitions/${encodeURIComponent(item.public_id)}">查看公开版</a></p>` : ''}
       ${item.public_id && !item.updated_from_public ? `<button class="btn btn-ghost" type="button" data-private-update="${esc(item.id)}">用公开资料更新副本</button>` : ''}
       <button class="btn btn-ghost" type="button" data-private-plan="${esc(item.id)}">生成个人规划</button>
+      <button class="btn btn-ghost" type="button" data-private-delete="${esc(item.id)}">删除私有竞赛</button>
     </article>`).join('');
   }
   cards.addEventListener('click', async event => {
-    const button = event.target.closest('[data-private-update], [data-private-plan]');
+    const button = event.target.closest('[data-private-update], [data-private-plan], [data-private-delete]');
     if (!button || button.disabled) return;
-    const item = competitions.find(entry => entry.id === (button.dataset.privateUpdate || button.dataset.privatePlan));
+    const item = competitions.find(entry => entry.id === (button.dataset.privateUpdate || button.dataset.privatePlan || button.dataset.privateDelete));
     if (!item) return;
+    if (button.dataset.privateDelete) {
+      const warning = item.status === 'pending' ? '删除后会同时撤回待审核申请。' :
+        item.public_id ? '已发布的公开竞赛仍可查看。' : '此操作无法撤销。';
+      if (!confirm(`删除「${item.name}」？${warning}`)) return;
+      button.disabled = true;
+      try {
+        const response = await del(`${apiPath}/${encodeURIComponent(item.id)}`);
+        if (!response.ok) { toast(response.error, 'err'); return; }
+        competitions = competitions.filter(entry => entry.id !== item.id);
+        render();
+        toast('已删除私有竞赛');
+      } finally {
+        button.disabled = false;
+      }
+      return;
+    }
     if (!button.dataset.privateUpdate) { await openCompetitionPlan(item, button, true); return; }
     if (!confirm('用管理员发布的公开资料替换这个私有副本的现有字段？该副本仍仅你可见。')) return;
     button.disabled = true;

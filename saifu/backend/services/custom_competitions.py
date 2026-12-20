@@ -41,6 +41,10 @@ class DuplicateQuery(BaseModel):
     url: Annotated[str, StringConstraints(max_length=500)] = ''
 
 
+class RejectionInput(BaseModel):
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+
+
 def normalize_label(value):
     return ''.join(char for char in unicodedata.normalize('NFKC', value or '').casefold() if char.isalnum())
 
@@ -88,18 +92,20 @@ def _key(collection):
     return f"{REDIS_KEY_PREFIX}:custom-competitions:{collection}"
 
 
-def _write(entries, expected=None):
+def _write(entries, expected=None, deletes=()):
     if not _redis_enabled():
-        return get_storage().save_custom_competitions(entries, expected)
+        return get_storage().save_custom_competitions(entries, expected, deletes)
     writes = [[_key(collection), record['id'], json.dumps(record, ensure_ascii=False)] for collection, record in entries]
     check = [_key(expected[0]), expected[1]['id'], json.dumps(expected[1], ensure_ascii=False)] if expected else []
     script = """
     local check = cjson.decode(ARGV[1])
     if #check > 0 and redis.call('HGET', check[1], check[2]) ~= check[3] then return 0 end
     for _, row in ipairs(cjson.decode(ARGV[2])) do redis.call('HSET', row[1], row[2], row[3]) end
+    for _, row in ipairs(cjson.decode(ARGV[3])) do redis.call('HDEL', row[1], row[2]) end
     return 1
     """
-    return bool(_redis_command(["EVAL", script, 0, json.dumps(check), json.dumps(writes)]))
+    removals = [[_key(collection), item_id] for collection, item_id in deletes]
+    return bool(_redis_command(["EVAL", script, 0, json.dumps(check), json.dumps(writes), json.dumps(removals)]))
 
 
 def save(owner, body):
@@ -107,7 +113,8 @@ def save(owner, body):
     record.update(id=f"custom-{uuid4()}", created_at=time.time())
     if body.destination == 'review':
         record['status'] = 'pending'
-        submission = {**record, 'id': record['id'].replace('custom-', 'submission-', 1),
+        record['submission_id'] = record['id'].replace('custom-', 'submission-', 1)
+        submission = {**record, 'id': record['submission_id'],
                       'private_id': record['id'], 'submitted_by': owner}
         _write([(owner, record), ('pending', submission)])
     else:
@@ -159,3 +166,28 @@ def apply_public_details(owner, private_id):
         return None
     updated = {**record, **{key: public[key] for key in CompetitionDetails.model_fields}, 'updated_from_public': True}
     return updated if _write([(owner, updated)], (owner, record)) else None
+
+
+def delete_private(owner, private_id):
+    private = get(owner, private_id)
+    if private is None:
+        return None
+    deletes = [(owner, private_id)]
+    if private.get('status') == 'pending':
+        submission_id = private.get('submission_id') or private_id.replace('custom-', 'submission-', 1)
+        pending = get('pending', submission_id)
+        if pending and pending.get('status') == 'pending' and pending.get('submitted_by') == owner and pending.get('private_id') == private_id:
+            return _write([], ('pending', pending), [*deletes, ('pending', submission_id)])
+    return _write([], (owner, private), deletes)
+
+
+def reject(submission_id, reason):
+    submission = get('pending', submission_id)
+    if not submission or submission.get('status') != 'pending':
+        return False
+    owner = submission['submitted_by']
+    private_id = submission.get('private_id') or f'custom-{uuid4()}'
+    private = get(owner, private_id) or {**{key: submission.get(key) for key in CompetitionDetails.model_fields},
+                                        'id': private_id, 'created_at': submission['created_at']}
+    outcome = {'status': 'rejected', 'rejection_reason': reason, 'reviewed_at': time.time()}
+    return _write([(owner, {**private, **outcome}), ('pending', {**submission, **outcome})], ('pending', submission))
