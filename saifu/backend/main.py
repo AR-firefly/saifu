@@ -741,8 +741,8 @@ async def private_competitions(request: Request):
 async def submit_custom_competition(body: custom_competitions.CompetitionInput, request: Request):
     await _require_public_or_admin(request)
     owner = await _competition_owner(request)
-    if body.destination == "review" and not body.organizer and not body.url:
-        raise HTTPException(422, "请至少填写主办单位或公开链接，便于管理员核实")
+    if body.destination == "review" and not body.url:
+        raise HTTPException(422, "提交管理员审核时，请填写赛事公开链接")
     record = await _custom_call(custom_competitions.save, owner, body)
     return {"success": True, "item": record}
 

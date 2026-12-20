@@ -38,7 +38,8 @@ def test_private_competitions_and_submissions_are_separate(tmp_path, monkeypatch
 
     submission = {"name": "公开设计赛", "destination": "review"}
     assert client.post(api, headers=alice, json=submission).status_code == 422
-    result = client.post(api, headers=alice, json={**submission, "organizer": "设计协会"})
+    assert client.post(api, headers=alice, json={**submission, "organizer": "设计协会"}).status_code == 422
+    result = client.post(api, headers=alice, json={**submission, "url": "https://example.org/review"})
     assert result.status_code == 200, result.text
     submitted_private = result.json()["item"]
     assert submitted_private["status"] == "pending"
@@ -88,7 +89,7 @@ def test_private_competitions_and_submissions_are_separate(tmp_path, monkeypatch
     assert updated["name"] == "全国公开设计赛" and updated["format"] == "初赛和决赛"
     assert client.get(api, headers=bob).json()["items"] == []
 
-    waiting = client.post(api, headers=alice, json={"name": "另一个待审核赛", "destination": "review", "organizer": "学校"}).json()["item"]
+    waiting = client.post(api, headers=alice, json={"name": "另一个待审核赛", "destination": "review", "url": "https://example.org/waiting"}).json()["item"]
     assert client.put(f"{api}/{waiting['id']}", headers=alice, json={"name": "私有版改名"}).json()["item"]["status"] == "pending"
     assert client.get(inbox, headers=admin).json()["items"][0]["name"] == "另一个待审核赛"
     rejection = f"{inbox}/{waiting['submission_id']}/reject"
@@ -104,6 +105,6 @@ def test_private_competitions_and_submissions_are_separate(tmp_path, monkeypatch
     assert client.delete(f"{api}/{original['id']}", headers=alice).status_code == 200
     assert client.get(f"/api/public-custom-competitions/{public_item['id']}").status_code == 200
 
-    withdrawn = client.post(api, headers=alice, json={"name": "撤回赛", "destination": "review", "organizer": "学校"}).json()["item"]
+    withdrawn = client.post(api, headers=alice, json={"name": "撤回赛", "destination": "review", "url": "https://example.org/withdraw"}).json()["item"]
     assert client.delete(f"{api}/{withdrawn['id']}", headers=alice).status_code == 200
     assert client.get(inbox, headers=admin).json()["items"] == []

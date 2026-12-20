@@ -10,11 +10,26 @@ const apiPath = '/api/custom-competitions';
 const publicPath = '/api/public-custom-competitions';
 const fields = [
   ['name', '竞赛名称（必填）'], ['organizer', '主办单位'], ['timing', '报名或举办时间'],
-  ['fee', '参赛费用'], ['form', '参赛形式'], ['url', '公开链接'],
+  ['fee', '参赛费用'], ['form', '参赛形式'], ['url', '公开链接（私有可留空）'],
 ];
 const extraFields = [['format', '赛制'], ['work_type', '参赛类别'], ['side_events', '其他赛道'], ['requirements', '参赛要求或备注']];
 let pendingDraft;
 const signedIn = () => Boolean(store.token && store.token !== 'demo-token');
+const cacheDuration = 30_000;
+const privateCache = new Map();
+let cachedToken = store.token;
+let listCached = false;
+store.onChange(() => {
+  if (cachedToken === store.token) return;
+  cachedToken = store.token;
+  listCached = false;
+  privateCache.clear();
+});
+
+function cachePrivate(item) {
+  privateCache.set(item.id, {item, savedAt: Date.now()});
+  return item;
+}
 
 export function customCompetitionPage(ctx) {
   return { title: '自定义竞赛', nav: 'competitions', html: `<div class="page">
@@ -26,7 +41,7 @@ export function customCompetitionPage(ctx) {
       <div class="custom-competition-fields">
         <div><p><strong>仅自己可见</strong>。校内、院系或未公开的比赛可保存在个人竞赛里，用于备赛规划。</p>
           <button class="btn btn-primary" type="submit" value="private">保存为私有竞赛</button></div>
-        <div><p><strong>提交管理员核验</strong>。提交后会先为你保存一份私有竞赛，公开后可选择是否更新副本。管理员会看到所填内容，请勿提交内部通知或个人信息。</p>
+        <div><p><strong>提交管理员核验</strong>。请填写可核验的公开链接。提交后先保存在你的私有列表，请勿提交内部通知或个人信息。</p>
           <button class="btn btn-ghost" type="submit" value="review">提交审核并保存私有副本</button></div>
       </div>
       <p id="customCompetitionMessage" role="status" hidden></p>
@@ -48,7 +63,7 @@ export function customCompetitionPage(ctx) {
       const data = Object.fromEntries([...new FormData(form)].map(([key, value]) => [key, value.trim()]));
       if (!data.name) { notify('请填写竞赛名称'); return; }
       if (data.url && !/^https?:\/\//i.test(data.url)) { notify('公开链接须以 http:// 或 https:// 开头'); return; }
-      if (destination === 'review' && !data.organizer && !data.url) { notify('请至少填写主办单位或公开链接，便于管理员核实'); return; }
+      if (destination === 'review' && !data.url) { notify('提交管理员审核时，请填写赛事公开链接'); return; }
       if (!signedIn()) {
         pendingDraft = data;
         toast('登录后可继续保存，已填写的内容会带回来');
@@ -85,7 +100,8 @@ export function bindPrivateCompetitions(root, searchInput) {
   if (!signedIn()) return;
   const section = root.querySelector('#privateCompetitions');
   const cards = root.querySelector('#privateCompetitionItems');
-  let competitions = [];
+  const token = store.token;
+  let competitions = listCached ? [...privateCache.values()].map(entry => entry.item) : [];
   function render() {
     const words = searchInput.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
     const visible = competitions.filter(item => words.every(word => `${item.name} ${item.organizer || ''}`.toLowerCase().includes(word)));
@@ -121,7 +137,8 @@ export function bindPrivateCompetitions(root, searchInput) {
     try {
       const response = await post(`${apiPath}/${encodeURIComponent(item.id)}/apply-public`, {});
       if (!response.ok) { toast(response.error, 'err'); return; }
-      competitions = competitions.map(entry => entry.id === item.id ? response.data.item : entry);
+      const updated = cachePrivate(response.data.item);
+      competitions = competitions.map(entry => entry.id === item.id ? updated : entry);
       render();
       toast('已用公开资料更新私有副本');
     } finally {
@@ -129,10 +146,14 @@ export function bindPrivateCompetitions(root, searchInput) {
     }
   });
   searchInput.addEventListener('input', render);
+  render();
   get(apiPath).then(response => {
-    if (!section.isConnected) return;
+    if (!section.isConnected || store.token !== token) return;
     if (!response.ok) { toast(response.error || '无法读取自定义竞赛', 'err'); return; }
     competitions = response.data.items;
+    listCached = true;
+    privateCache.clear();
+    competitions.forEach(cachePrivate);
     render();
   });
 }
@@ -145,6 +166,7 @@ async function deletePrivateCompetition(item, button) {
   try {
     const response = await del(`${apiPath}/${encodeURIComponent(item.id)}`);
     if (!response.ok) { toast(response.error || '删除失败', 'err'); return false; }
+    privateCache.delete(item.id);
     toast('已删除私有竞赛');
     return true;
   } finally {
@@ -158,6 +180,13 @@ function detailFields(item) {
     `<div class="detail-field"><dt class="k">${label}</dt><dd class="v">${esc(item[key])}</dd></div>`).join('')}</dl>`;
 }
 
+function detailHeader(item, badge) {
+  const tags = [badge, item.timing].filter(Boolean).map(value => `<span class="chip">${esc(value)}</span>`).join(' ');
+  const link = /^https?:\/\//i.test(item.url || '')
+    ? `<a class="chip" href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">🌐 官网 ↗</a>` : '';
+  return `<div class="detail-head"><h1>${esc(item.name)}</h1><div class="sub">${tags} ${link}</div></div>`;
+}
+
 export function privateCompetitionPage(id) {
   return { title: '自定义竞赛详情', nav: 'competitions', html: `<div class="page">
     <a class="detail-back" href="#/competitions">← 返回竞赛面板</a><div id="privateCompetitionDetail">正在加载…</div>
@@ -165,22 +194,25 @@ export function privateCompetitionPage(id) {
     if (!signedIn()) { go('/login', {next: location.hash}); return; }
     const detail = root.querySelector('#privateCompetitionDetail');
     const api = `${apiPath}/${encodeURIComponent(id)}`;
+    const token = store.token;
+    const cached = privateCache.get(id);
+    if (cached && Date.now() - cached.savedAt < cacheDuration) {
+      render(cached.item);
+      return;
+    }
     const response = await get(api);
-    if (!detail.isConnected) return;
+    if (!detail.isConnected || store.token !== token) return;
     if (!response.ok) { detail.textContent = response.error || '无法读取私有竞赛'; return; }
 
     function render(item) {
-      detail.innerHTML = `<div class="detail-head"><h1>${esc(item.name)}</h1><span class="chip">仅自己可见</span>
-        ${item.status === 'pending' ? '<span class="chip">待审核</span>' : ''}
-        ${item.status === 'rejected' ? `<p>未通过审核 · ${esc(item.rejection_reason)}</p>` : ''}
-      </div>
+      detail.innerHTML = `${detailHeader(item, item.status === 'pending' ? '仅自己可见 · 待审核' : '仅自己可见')}
+      ${item.status === 'rejected' ? `<p>未通过审核 · ${esc(item.rejection_reason)}</p>` : ''}
       ${detailFields(item)}
       <p class="profile-action-buttons">
         <button class="btn btn-primary" type="button" id="privatePlan">开始规划</button>
         <button class="btn btn-ghost" type="button" id="editPrivate">编辑竞赛信息</button>
         <button class="btn btn-ghost custom-delete" type="button" id="deletePrivate">删除自定义竞赛</button>
         ${item.public_id ? `<a class="btn btn-ghost" href="#/competitions/${encodeURIComponent(item.public_id)}">查看公开版</a>` : ''}
-        ${/^https?:\/\//i.test(item.url || '') ? `<a class="btn btn-ghost" href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">打开资料链接</a>` : ''}
       </p>
       <form class="custom-competition-panel" id="privateEditForm" hidden>
         <div class="custom-competition-fields">${[...fields, ...extraFields].map(([key, label]) => `<label>${label}${key === 'requirements'
@@ -212,14 +244,14 @@ export function privateCompetitionPage(id) {
         try {
           const result = await put(api, {...data, url: data.url || null});
           if (!result.ok) { status.textContent = result.error || '保存失败'; return; }
-          if (detail.isConnected) render(result.data.item);
+          if (detail.isConnected && store.token === token) render(cachePrivate(result.data.item));
           toast('竞赛信息已更新');
         } finally {
           save.disabled = remove.disabled = false;
         }
       });
     }
-    render(response.data.item);
+    render(cachePrivate(response.data.item));
   } };
 }
 
@@ -256,10 +288,9 @@ export function publishedCompetitionPage(id) {
     if (!detail.isConnected) return;
     if (!response.ok) { detail.textContent = response.error || '无法读取竞赛'; return; }
     const item = response.data.item;
-    detail.innerHTML = `<div class="page-head"><h1>${esc(item.name)}</h1><span class="chip">管理员核验</span></div>
+    detail.innerHTML = `${detailHeader(item, '管理员核验')}
       ${detailFields(item)}
-      <p><button class="btn btn-primary" type="button" id="publishedPlan">开始规划</button>
-      ${/^https?:\/\//i.test(item.url || '') ? `<a class="btn btn-ghost" href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">打开官网</a>` : ''}</p>`;
+      <p><button class="btn btn-primary" type="button" id="publishedPlan">开始规划</button></p>`;
     const button = detail.querySelector('#publishedPlan');
     button.addEventListener('click', () => openCompetitionPlan(item, button));
   } };
