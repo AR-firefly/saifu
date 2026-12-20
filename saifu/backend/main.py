@@ -732,9 +732,13 @@ async def _custom_call(operation, *args, unavailable="自定义竞赛暂时无�
 
 
 @app.get("/api/custom-competitions")
-async def private_competitions(request: Request):
+async def private_competitions(request: Request, summary: bool = False):
     owner = await _competition_owner(request)
-    return {"success": True, "items": await _custom_call(custom_competitions.list_records, owner)}
+    items = await _custom_call(custom_competitions.list_records, owner)
+    if summary:
+        keys = ('id', 'name', 'status', 'public_id')
+        items = [{key: item[key] for key in keys if key in item} for item in items]
+    return {"success": True, "items": items}
 
 
 @app.post("/api/custom-competitions")

@@ -18,13 +18,69 @@ const signedIn = () => Boolean(store.token && store.token !== 'demo-token');
 const cacheDuration = 30_000;
 const privateCache = new Map();
 let cachedToken = store.token;
-let listCached = false;
+let summaries = null;
+let refreshedAt = 0;
+let listRequest;
+let version = 0;
+const summaryKey = 'saifu-private-competition-list';
+
+function restoreSummaries() {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(summaryKey));
+    if (signedIn() && saved?.username === store.user?.username && Array.isArray(saved.items) && Date.now() - saved.at < 300_000) {
+      summaries = saved.items;
+      refreshedAt = 0;
+    }
+  } catch {}
+}
+
+function rememberSummaries(items) {
+  summaries = items;
+  try { sessionStorage.setItem(summaryKey, JSON.stringify({username: store.user?.username, at: Date.now(), items})); } catch {}
+}
+
+function loadPrivateSummaries() {
+  if (!signedIn()) return Promise.resolve(null);
+  if (summaries && Date.now() - refreshedAt < cacheDuration) return Promise.resolve(summaries);
+  if (listRequest) return listRequest;
+  const requestVersion = version;
+  listRequest = get(`${apiPath}?summary=true`).then(result => {
+    if (requestVersion !== version) return null;
+    if (!result.ok) {
+      if ([401, 403].includes(result.status)) {
+        rememberSummaries([]);
+        privateCache.clear();
+      }
+      return null;
+    }
+    refreshedAt = Date.now();
+    rememberSummaries(result.data.items);
+    return summaries;
+  }).finally(() => { if (requestVersion === version) listRequest = null; });
+  return listRequest;
+}
+
+function changeSummary(id, item) {
+  version++;
+  listRequest = null;
+  const remaining = (summaries || []).filter(entry => entry.id !== id);
+  rememberSummaries(item ? [{id: item.id, name: item.name, status: item.status, public_id: item.public_id}, ...remaining] : remaining);
+  refreshedAt = 0;
+}
+
+restoreSummaries();
 store.onChange(() => {
   if (cachedToken === store.token) return;
   cachedToken = store.token;
-  listCached = false;
+  version++;
+  listRequest = null;
+  summaries = null;
+  refreshedAt = 0;
+  try { sessionStorage.removeItem(summaryKey); } catch {}
   privateCache.clear();
+  loadPrivateSummaries();
 });
+if (signedIn()) loadPrivateSummaries();
 
 function cachePrivate(item) {
   privateCache.set(item.id, {item, savedAt: Date.now()});
@@ -77,6 +133,8 @@ export function customCompetitionPage(ctx) {
       try {
         const response = await post(apiPath, {...data, url: data.url || null, destination});
         if (!response.ok) { notify(response.error); return; }
+        cachePrivate(response.data.item);
+        changeSummary(response.data.item.id, response.data.item);
         pendingDraft = undefined;
         toast(destination === 'private' ? '已保存为私有竞赛' : '已提交审核，并保存了一份私有竞赛');
         if (form.isConnected) go('/competitions', {q: data.name});
@@ -101,59 +159,24 @@ export function bindPrivateCompetitions(root, searchInput) {
   const section = root.querySelector('#privateCompetitions');
   const cards = root.querySelector('#privateCompetitionItems');
   const token = store.token;
-  let competitions = listCached ? [...privateCache.values()].map(entry => entry.item) : [];
+  let competitions = summaries || [];
   function render() {
     const words = searchInput.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    const visible = competitions.filter(item => words.every(word => `${item.name} ${item.organizer || ''}`.toLowerCase().includes(word)));
+    const visible = competitions.filter(item => words.every(word => item.name.toLowerCase().includes(word)));
     section.hidden = !visible.length;
-    cards.innerHTML = visible.map(item => `<article class="custom-competition-item">
-      <h3><a href="#/competitions/${encodeURIComponent(item.id)}">${esc(item.name)}</a> <small class="chip">仅自己可见</small> ${item.status === 'pending' ? '<small class="chip">待审核</small>' : ''}</h3>
-      <p>${[item.organizer, item.timing, item.fee, item.form].filter(Boolean).map(esc).join(' · ')}</p>
-      ${item.requirements ? `<p>${esc(item.requirements)}</p>` : ''}
-      ${item.status === 'rejected' ? `<p><strong>未通过审核</strong> · ${esc(item.rejection_reason)}</p>` : ''}
-      ${item.public_id ? `<p>${item.updated_from_public ? '此私有副本已按公开资料更新。' : '管理员已发布补充后的公开版。你可以保留原版，或用公开资料更新这个副本。'}
-        <a href="#/competitions/${encodeURIComponent(item.public_id)}">查看公开版</a></p>` : ''}
-      ${item.public_id && !item.updated_from_public ? `<button class="btn btn-ghost" type="button" data-private-update="${esc(item.id)}">用公开资料更新副本</button>` : ''}
+    cards.innerHTML = visible.map(item => `<article class="custom-competition-item competition-heading">
+      <h3><a href="#/competitions/${encodeURIComponent(item.id)}">${esc(item.name)}</a> <small class="chip">仅自己可见</small>
+        ${item.status === 'pending' ? '<small class="chip">待审核</small>' : ''}
+        ${item.status === 'rejected' ? '<small class="chip">未通过审核</small>' : ''}
+        ${item.public_id ? '<small class="chip">已有公开版</small>' : ''}</h3>
       <a class="btn btn-primary" href="#/competitions/${encodeURIComponent(item.id)}">查看详情</a>
-      <button class="btn btn-ghost" type="button" data-private-plan="${esc(item.id)}">生成个人规划</button>
-      <button class="btn btn-ghost custom-delete" type="button" data-private-delete="${esc(item.id)}">删除私有竞赛</button>
     </article>`).join('');
   }
-  cards.addEventListener('click', async event => {
-    const button = event.target.closest('[data-private-update], [data-private-plan], [data-private-delete]');
-    if (!button || button.disabled) return;
-    const item = competitions.find(entry => entry.id === (button.dataset.privateUpdate || button.dataset.privatePlan || button.dataset.privateDelete));
-    if (!item) return;
-    if (button.dataset.privateDelete) {
-      if (await deletePrivateCompetition(item, button)) {
-        competitions = competitions.filter(entry => entry.id !== item.id);
-        render();
-      }
-      return;
-    }
-    if (!button.dataset.privateUpdate) { await openCompetitionPlan(item, button, true); return; }
-    if (!confirm('用管理员发布的公开资料替换这个私有副本的现有字段？该副本仍仅你可见。')) return;
-    button.disabled = true;
-    try {
-      const response = await post(`${apiPath}/${encodeURIComponent(item.id)}/apply-public`, {});
-      if (!response.ok) { toast(response.error, 'err'); return; }
-      const updated = cachePrivate(response.data.item);
-      competitions = competitions.map(entry => entry.id === item.id ? updated : entry);
-      render();
-      toast('已用公开资料更新私有副本');
-    } finally {
-      button.disabled = false;
-    }
-  });
   searchInput.addEventListener('input', render);
   render();
-  get(apiPath).then(response => {
+  loadPrivateSummaries().then(items => {
     if (!section.isConnected || store.token !== token) return;
-    if (!response.ok) { toast(response.error || '无法读取自定义竞赛', 'err'); return; }
-    competitions = response.data.items;
-    listCached = true;
-    privateCache.clear();
-    competitions.forEach(cachePrivate);
+    competitions = items || summaries || [];
     render();
   });
 }
@@ -167,6 +190,7 @@ async function deletePrivateCompetition(item, button) {
     const response = await del(`${apiPath}/${encodeURIComponent(item.id)}`);
     if (!response.ok) { toast(response.error || '删除失败', 'err'); return false; }
     privateCache.delete(item.id);
+    changeSummary(item.id, null);
     toast('已删除私有竞赛');
     return true;
   } finally {
@@ -213,6 +237,7 @@ export function privateCompetitionPage(id) {
         <button class="btn btn-ghost" type="button" id="editPrivate">编辑竞赛信息</button>
         <button class="btn btn-ghost custom-delete" type="button" id="deletePrivate">删除自定义竞赛</button>
         ${item.public_id ? `<a class="btn btn-ghost" href="#/competitions/${encodeURIComponent(item.public_id)}">查看公开版</a>` : ''}
+        ${item.public_id && !item.updated_from_public ? '<button class="btn btn-ghost" type="button" id="applyPublished">用公开资料更新副本</button>' : ''}
       </p>
       <form class="custom-competition-panel" id="privateEditForm" hidden>
         <div class="custom-competition-fields">${[...fields, ...extraFields].map(([key, label]) => `<label>${label}${key === 'requirements'
@@ -227,6 +252,20 @@ export function privateCompetitionPage(id) {
       const remove = detail.querySelector('#deletePrivate');
       const form = detail.querySelector('#privateEditForm');
       plan.addEventListener('click', () => openCompetitionPlan(item, plan, true));
+      const apply = detail.querySelector('#applyPublished');
+      apply?.addEventListener('click', async () => {
+        if (apply.disabled || !confirm('用已发布的资料更新私有副本？')) return;
+        apply.disabled = true;
+        try {
+          const result = await post(`${api}/apply-public`, {});
+          if (!result.ok) { toast(result.error, 'err'); return; }
+          if (detail.isConnected && store.token === token) {
+            changeSummary(item.id, result.data.item);
+            render(cachePrivate(result.data.item));
+          }
+          toast('已用公开资料更新私有副本');
+        } finally { apply.disabled = false; }
+      });
       remove.addEventListener('click', async () => {
         if (await deletePrivateCompetition(item, remove) && detail.isConnected) go('/competitions');
       });
@@ -244,7 +283,10 @@ export function privateCompetitionPage(id) {
         try {
           const result = await put(api, {...data, url: data.url || null});
           if (!result.ok) { status.textContent = result.error || '保存失败'; return; }
-          if (detail.isConnected && store.token === token) render(cachePrivate(result.data.item));
+          if (detail.isConnected && store.token === token) {
+            changeSummary(item.id, result.data.item);
+            render(cachePrivate(result.data.item));
+          }
           toast('竞赛信息已更新');
         } finally {
           save.disabled = remove.disabled = false;

@@ -24,6 +24,8 @@ def test_private_competitions_and_submissions_are_separate(tmp_path, monkeypatch
     assert private.status_code == 200, private.text
     item = private.json()["item"]
     assert item["name"] == "院系内部设计赛"
+    assert client.get(f"{api}?summary=true", headers=alice).json()["items"] == [{"id": item["id"], "name": item["name"]}]
+    assert client.get(f"{api}?summary=true", headers=bob).json()["items"] == []
     detail = f"{api}/{item['id']}"
     assert client.get(detail, headers=alice).json()["item"]["id"] == item["id"]
     assert client.get(detail, headers=bob).status_code == 404
