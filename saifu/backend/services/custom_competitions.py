@@ -181,6 +181,16 @@ def delete_private(owner, private_id):
     return _write([], (owner, private), deletes)
 
 
+def update_private(owner, private_id, body):
+    private = get(owner, private_id)
+    if private is None:
+        return None
+    updated = {**private, **body.model_dump(mode='json'), 'updated_at': time.time()}
+    if not _write([(owner, updated)], (owner, private)):
+        return False
+    return updated
+
+
 def reject(submission_id, reason):
     submission = get('pending', submission_id)
     if not submission or submission.get('status') != 'pending':

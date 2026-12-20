@@ -68,11 +68,11 @@ export default function competitionList(ctx) {
     <div class="toolbar-count" id="kwCount">${countText(list.length, total)}</div>
   </div>
 
+  ${privateCompetitionSection}
   <div class="competition-search-empty" id="competitionSearchEmpty"${list.length ? ' hidden' : ''}>
     <p><strong>公共竞赛库里没找到。</strong> 可以把这项比赛添加为私有竞赛，或提交管理员核验。</p>
     <button class="btn btn-primary" type="button" data-add-competition data-prefill-search>补充这项竞赛</button>
   </div>
-  ${privateCompetitionSection}
   <div class="comp-grid" id="grid">${gridHTML(list)}</div>
 </div>`,
 
@@ -91,7 +91,7 @@ export default function competitionList(ctx) {
         kw = q;
         const words = q.toLowerCase().split(/\s+/).filter(Boolean);
         const visiblePublic = published.filter(item => words.every(word => `${item.name} ${item.organizer || ''}`.toLowerCase().includes(word)));
-        const next = [...(q ? search(q) : all()), ...visiblePublic];
+        const next = [...visiblePublic, ...(q ? search(q) : all())];
         grid.innerHTML = gridHTML(next);
         cnt.innerHTML = countText(next.length, total + published.length);
         empty.hidden = next.length > 0;

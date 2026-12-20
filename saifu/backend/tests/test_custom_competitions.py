@@ -24,6 +24,11 @@ def test_private_competitions_and_submissions_are_separate(tmp_path, monkeypatch
     assert private.status_code == 200, private.text
     item = private.json()["item"]
     assert item["name"] == "院系内部设计赛"
+    detail = f"{api}/{item['id']}"
+    assert client.get(detail, headers=alice).json()["item"]["id"] == item["id"]
+    assert client.get(detail, headers=bob).status_code == 404
+    assert client.put(detail, headers=bob, json={"name": "他人修改"}).status_code == 404
+    assert client.put(detail, headers=alice, json={"name": "院系内部设计赛", "timing": "每年六月"}).json()["item"]["timing"] == "每年六月"
     assert client.get(api, headers=bob).json()["items"] == []
     assert client.get(api).status_code == 401
     assert client.post("/api/plan", headers=bob, json={"competitionId": item["id"]}).status_code == 404
@@ -84,6 +89,8 @@ def test_private_competitions_and_submissions_are_separate(tmp_path, monkeypatch
     assert client.get(api, headers=bob).json()["items"] == []
 
     waiting = client.post(api, headers=alice, json={"name": "另一个待审核赛", "destination": "review", "organizer": "学校"}).json()["item"]
+    assert client.put(f"{api}/{waiting['id']}", headers=alice, json={"name": "私有版改名"}).json()["item"]["status"] == "pending"
+    assert client.get(inbox, headers=admin).json()["items"][0]["name"] == "另一个待审核赛"
     rejection = f"{inbox}/{waiting['submission_id']}/reject"
     assert client.post(rejection, headers=admin, json={"reason": " "}).status_code == 422
     assert client.post(rejection, headers=bob, json={"reason": "不公开"}).status_code == 401

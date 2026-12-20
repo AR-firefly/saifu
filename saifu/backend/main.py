@@ -793,6 +793,26 @@ async def delete_private_competition(competition_id: str, request: Request):
     return {"success": True}
 
 
+@app.get("/api/custom-competitions/{competition_id}")
+async def get_private_competition(competition_id: str, request: Request):
+    owner = await _competition_owner(request)
+    item = await _custom_call(custom_competitions.get, owner, competition_id)
+    if item is None:
+        raise HTTPException(404, "没有找到该私有竞赛")
+    return {"success": True, "item": item}
+
+
+@app.put("/api/custom-competitions/{competition_id}")
+async def update_private_competition_details(competition_id: str, body: custom_competitions.CompetitionDetails, request: Request):
+    owner = await _competition_owner(request)
+    updated = await _custom_call(custom_competitions.update_private, owner, competition_id, body)
+    if updated is None:
+        raise HTTPException(404, "没有找到该私有竞赛")
+    if updated is False:
+        raise HTTPException(409, "赛事状态已更新，请刷新后再次编辑")
+    return {"success": True, "item": updated}
+
+
 @app.get("/api/public-custom-competitions")
 async def published_competitions():
     return {"success": True, "items": await _custom_call(custom_competitions.list_records, "public")}

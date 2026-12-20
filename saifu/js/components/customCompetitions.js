@@ -1,4 +1,4 @@
-import { del, get, post } from '../api/client.js';
+import { del, get, post, put } from '../api/client.js';
 import { generatePlan } from '../api/plan.js';
 import { toStoredPlan } from '../pages/plan.js';
 import { store } from '../store.js';
@@ -12,6 +12,7 @@ const fields = [
   ['name', '竞赛名称（必填）'], ['organizer', '主办单位'], ['timing', '报名或举办时间'],
   ['fee', '参赛费用'], ['form', '参赛形式'], ['url', '公开链接'],
 ];
+const extraFields = [['format', '赛制'], ['work_type', '参赛类别'], ['side_events', '其他赛道'], ['requirements', '参赛要求或备注']];
 let pendingDraft;
 const signedIn = () => Boolean(store.token && store.token !== 'demo-token');
 
@@ -90,15 +91,16 @@ export function bindPrivateCompetitions(root, searchInput) {
     const visible = competitions.filter(item => words.every(word => `${item.name} ${item.organizer || ''}`.toLowerCase().includes(word)));
     section.hidden = !visible.length;
     cards.innerHTML = visible.map(item => `<article class="custom-competition-item">
-      <h3>${esc(item.name)} <small class="chip">仅自己可见</small> ${item.status === 'pending' ? '<small class="chip">待审核</small>' : ''}</h3>
+      <h3><a href="#/competitions/${encodeURIComponent(item.id)}">${esc(item.name)}</a> <small class="chip">仅自己可见</small> ${item.status === 'pending' ? '<small class="chip">待审核</small>' : ''}</h3>
       <p>${[item.organizer, item.timing, item.fee, item.form].filter(Boolean).map(esc).join(' · ')}</p>
       ${item.requirements ? `<p>${esc(item.requirements)}</p>` : ''}
       ${item.status === 'rejected' ? `<p><strong>未通过审核</strong> · ${esc(item.rejection_reason)}</p>` : ''}
       ${item.public_id ? `<p>${item.updated_from_public ? '此私有副本已按公开资料更新。' : '管理员已发布补充后的公开版。你可以保留原版，或用公开资料更新这个副本。'}
         <a href="#/competitions/${encodeURIComponent(item.public_id)}">查看公开版</a></p>` : ''}
       ${item.public_id && !item.updated_from_public ? `<button class="btn btn-ghost" type="button" data-private-update="${esc(item.id)}">用公开资料更新副本</button>` : ''}
+      <a class="btn btn-primary" href="#/competitions/${encodeURIComponent(item.id)}">查看详情</a>
       <button class="btn btn-ghost" type="button" data-private-plan="${esc(item.id)}">生成个人规划</button>
-      <button class="btn btn-ghost" type="button" data-private-delete="${esc(item.id)}">删除私有竞赛</button>
+      <button class="btn btn-ghost custom-delete" type="button" data-private-delete="${esc(item.id)}">删除私有竞赛</button>
     </article>`).join('');
   }
   cards.addEventListener('click', async event => {
@@ -107,18 +109,9 @@ export function bindPrivateCompetitions(root, searchInput) {
     const item = competitions.find(entry => entry.id === (button.dataset.privateUpdate || button.dataset.privatePlan || button.dataset.privateDelete));
     if (!item) return;
     if (button.dataset.privateDelete) {
-      const warning = item.status === 'pending' ? '删除后会同时撤回待审核申请。' :
-        item.public_id ? '已发布的公开竞赛仍可查看。' : '此操作无法撤销。';
-      if (!confirm(`删除「${item.name}」？${warning}`)) return;
-      button.disabled = true;
-      try {
-        const response = await del(`${apiPath}/${encodeURIComponent(item.id)}`);
-        if (!response.ok) { toast(response.error, 'err'); return; }
+      if (await deletePrivateCompetition(item, button)) {
         competitions = competitions.filter(entry => entry.id !== item.id);
         render();
-        toast('已删除私有竞赛');
-      } finally {
-        button.disabled = false;
       }
       return;
     }
@@ -142,6 +135,92 @@ export function bindPrivateCompetitions(root, searchInput) {
     competitions = response.data.items;
     render();
   });
+}
+
+async function deletePrivateCompetition(item, button) {
+  const warning = item.status === 'pending' ? '删除后会同时撤回待审核申请。' :
+    item.public_id ? '已发布的公开竞赛仍可查看。' : '此操作无法撤销。';
+  if (!confirm(`确认删除「${item.name}」？${warning}`)) return false;
+  button.disabled = true;
+  try {
+    const response = await del(`${apiPath}/${encodeURIComponent(item.id)}`);
+    if (!response.ok) { toast(response.error || '删除失败', 'err'); return false; }
+    toast('已删除私有竞赛');
+    return true;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function detailFields(item) {
+  const labels = [...fields.slice(1, -1), ...extraFields];
+  return `<dl class="detail-fields">${labels.filter(([key]) => item[key]).map(([key, label]) =>
+    `<div class="detail-field"><dt class="k">${label}</dt><dd class="v">${esc(item[key])}</dd></div>`).join('')}</dl>`;
+}
+
+export function privateCompetitionPage(id) {
+  return { title: '自定义竞赛详情', nav: 'competitions', html: `<div class="page">
+    <a class="detail-back" href="#/competitions">← 返回竞赛面板</a><div id="privateCompetitionDetail">正在加载…</div>
+  </div>`, async after(root) {
+    if (!signedIn()) { go('/login', {next: location.hash}); return; }
+    const detail = root.querySelector('#privateCompetitionDetail');
+    const api = `${apiPath}/${encodeURIComponent(id)}`;
+    const response = await get(api);
+    if (!detail.isConnected) return;
+    if (!response.ok) { detail.textContent = response.error || '无法读取私有竞赛'; return; }
+
+    function render(item) {
+      detail.innerHTML = `<div class="detail-head"><h1>${esc(item.name)}</h1><span class="chip">仅自己可见</span>
+        ${item.status === 'pending' ? '<span class="chip">待审核</span>' : ''}
+        ${item.status === 'rejected' ? `<p>未通过审核 · ${esc(item.rejection_reason)}</p>` : ''}
+      </div>
+      ${detailFields(item)}
+      <p class="profile-action-buttons">
+        <button class="btn btn-primary" type="button" id="privatePlan">开始规划</button>
+        <button class="btn btn-ghost" type="button" id="editPrivate">编辑竞赛信息</button>
+        <button class="btn btn-ghost custom-delete" type="button" id="deletePrivate">删除自定义竞赛</button>
+        ${item.public_id ? `<a class="btn btn-ghost" href="#/competitions/${encodeURIComponent(item.public_id)}">查看公开版</a>` : ''}
+        ${/^https?:\/\//i.test(item.url || '') ? `<a class="btn btn-ghost" href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">打开资料链接</a>` : ''}
+      </p>
+      <form class="custom-competition-panel" id="privateEditForm" hidden>
+        <div class="custom-competition-fields">${[...fields, ...extraFields].map(([key, label]) => `<label>${label}${key === 'requirements'
+          ? `<textarea class="input" name="${key}" rows="4" maxlength="1500">${esc(item[key])}</textarea>`
+          : `<input class="input" name="${key}" value="${esc(item[key])}" ${key === 'name' ? 'required' : ''} ${key === 'url' ? 'type="url" maxlength="500"' : 'maxlength="120"'}>`}</label>`).join('')}</div>
+        ${item.status === 'pending' ? '<p>本次编辑只更新私有副本，已提交的审核资料保持原样。</p>' : ''}
+        <button class="btn btn-primary" type="submit">保存修改</button>
+        <button class="btn btn-ghost" type="button" id="cancelPrivateEdit">取消</button>
+        <p role="status" id="privateEditStatus"></p>
+      </form>`;
+      const plan = detail.querySelector('#privatePlan');
+      const remove = detail.querySelector('#deletePrivate');
+      const form = detail.querySelector('#privateEditForm');
+      plan.addEventListener('click', () => openCompetitionPlan(item, plan, true));
+      remove.addEventListener('click', async () => {
+        if (await deletePrivateCompetition(item, remove) && detail.isConnected) go('/competitions');
+      });
+      detail.querySelector('#editPrivate').addEventListener('click', () => { form.hidden = false; form.querySelector('input').focus(); });
+      detail.querySelector('#cancelPrivateEdit').addEventListener('click', () => { form.reset(); form.hidden = true; });
+      form.addEventListener('submit', async event => {
+        event.preventDefault();
+        const save = form.querySelector('[type="submit"]');
+        if (save.disabled) return;
+        const status = detail.querySelector('#privateEditStatus');
+        const data = Object.fromEntries([...new FormData(form)].map(([key, value]) => [key, value.trim()]));
+        if (!data.name) { status.textContent = '请填写竞赛名称'; return; }
+        if (data.url && !/^https?:\/\//i.test(data.url)) { status.textContent = '资料链接须以 http:// 或 https:// 开头'; return; }
+        save.disabled = remove.disabled = true;
+        try {
+          const result = await put(api, {...data, url: data.url || null});
+          if (!result.ok) { status.textContent = result.error || '保存失败'; return; }
+          if (detail.isConnected) render(result.data.item);
+          toast('竞赛信息已更新');
+        } finally {
+          save.disabled = remove.disabled = false;
+        }
+      });
+    }
+    render(response.data.item);
+  } };
 }
 
 const planning = new Set();
@@ -177,9 +256,8 @@ export function publishedCompetitionPage(id) {
     if (!detail.isConnected) return;
     if (!response.ok) { detail.textContent = response.error || '无法读取竞赛'; return; }
     const item = response.data.item;
-    const labels = [...fields.slice(1, -1), ['format', '赛制'], ['work_type', '参赛类别'], ['side_events', '其他赛道'], ['requirements', '参赛要求']];
     detail.innerHTML = `<div class="page-head"><h1>${esc(item.name)}</h1><span class="chip">管理员核验</span></div>
-      <dl class="detail-fields">${labels.filter(([key]) => item[key]).map(([key, label]) => `<div class="detail-field"><dt class="k">${label}</dt><dd class="v">${esc(item[key])}</dd></div>`).join('')}</dl>
+      ${detailFields(item)}
       <p><button class="btn btn-primary" type="button" id="publishedPlan">开始规划</button>
       ${/^https?:\/\//i.test(item.url || '') ? `<a class="btn btn-ghost" href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">打开官网</a>` : ''}</p>`;
     const button = detail.querySelector('#publishedPlan');
