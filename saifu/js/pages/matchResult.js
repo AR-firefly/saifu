@@ -11,6 +11,7 @@ import { toast } from '../components/toast.js';
 import { store } from '../store.js';
 import { go } from '../router.js';
 import { pollMatchTask, submitMatch } from '../api/match.js';
+import { openCompetitionPlan } from '../components/customCompetitions.js';
 
 function sectionHTML(title, list) {
   return `<div class="match-section">
@@ -31,6 +32,7 @@ function firstFilled(...values) {
 
 function findLocalCompetition(item) {
   const rawId = item._kb_id ?? item.id;
+  if (String(rawId).startsWith('public-')) return null;
   if (rawId !== null && rawId !== undefined && rawId !== '') {
     const byId = all().find((c) => String(c.id) === String(rawId));
     if (byId) return byId;
@@ -229,7 +231,7 @@ export default function matchResult(ctx = {}) {
         const open = (data.open || []).map(toResultCard);
         const closed = (data.closed || []).map(toResultCard);
         const merged = [...open, ...closed];
-        const hasLocal = (id) => all().some((c) => String(c.id) === String(id));
+        const hasLocal = (id) => String(id).startsWith('public-') || all().some((c) => String(c.id) === String(id));
         if (!merged.length) {
           resultBox.innerHTML = `<div class="empty">
             <div class="empty-icon">📭</div>
@@ -238,7 +240,7 @@ export default function matchResult(ctx = {}) {
           </div>`;
         } else {
           resultBox.innerHTML =
-            sectionHTML('✅ 可报名', open) +
+            sectionHTML('✅ 可报名 / 待确认', open) +
             sectionHTML('⏸️ 已截止', closed);
         }
         bindCards(resultBox, {
@@ -254,6 +256,11 @@ export default function matchResult(ctx = {}) {
               return;
             }
             const c = merged.find((x) => String(x.id) === String(id));
+            if (String(id).startsWith('public-')) {
+              const button = [...resultBox.querySelectorAll('[data-action="plan"]')].find(control => control.dataset.id === id);
+              if (button && c) openCompetitionPlan(c, button);
+              return;
+            }
             go('/plans/' + id, c ? { name: c.name } : {});
           },
         });

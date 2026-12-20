@@ -894,4 +894,6 @@
 .custom-competition-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 8px 16px; }
 .custom-competition-item { padding-block: 10px; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
 .custom-competition-item p { white-space: pre-wrap; }
+.btn.custom-delete { color: var(--danger); }
+.btn.custom-delete:hover { background: var(--danger-soft); }
 .message-copy { white-space: pre-wrap; overflow-wrap: anywhere; }

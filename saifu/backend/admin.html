@@ -247,14 +247,81 @@ async function loadCompetitionSubmissions() {
       button.textContent = '审核通过并发布';
       const status = document.createElement('p');
       status.setAttribute('role', 'status');
-      form.append(button, status);
+      const duplicates = document.createElement('div');
+      duplicates.setAttribute('aria-live', 'polite');
+      let checkVersion = 0;
+      async function checkDuplicates(data, version) {
+        const result = await fetch('/api/admin/competition-duplicates', {
+          method: 'POST', headers: {'Authorization': 'Bearer ' + getAdminToken(), 'Content-Type': 'application/json'},
+          body: JSON.stringify({name: data.name, organizer: data.organizer, url: data.url || ''}),
+        });
+        if (!result.ok) throw new Error('Duplicate check failed');
+        const {items} = await result.json();
+        if (version !== checkVersion) return items;
+        const summary = document.createElement('p');
+        summary.textContent = items.length ? '可能重复，请核对已有竞赛：' : '未发现明显重复的公开竞赛。';
+        duplicates.replaceChildren(summary);
+        for (const candidate of items) {
+          const row = document.createElement('p');
+          row.textContent = `${candidate.name}（${candidate.source === 'published' ? '已审核发布' : '原知识库'}） · ${candidate.reasons.join('、')}`;
+          duplicates.append(row);
+        }
+        return items;
+      }
+      function previewDuplicates() {
+        const version = ++checkVersion;
+        const data = Object.fromEntries(new FormData(form));
+        duplicates.textContent = '正在检查重复竞赛…';
+        checkDuplicates(data, version).catch(() => {
+          if (version === checkVersion) duplicates.textContent = '暂时无法检查，请修改字段或刷新后重试。';
+        });
+      }
+      entry.addEventListener('toggle', () => { if (entry.open) previewDuplicates(); });
+      form.addEventListener('change', event => {
+        if (['name', 'organizer', 'url'].includes(event.target.name)) previewDuplicates();
+      });
+      const reason = document.createElement('textarea');
+      reason.maxLength = 500;
+      reason.rows = 2;
+      const reasonLabel = document.createElement('label');
+      reasonLabel.style.display = 'grid';
+      reasonLabel.append('不同意原因（会发给提交者）', reason);
+      const rejectButton = document.createElement('button');
+      rejectButton.type = 'button';
+      rejectButton.className = 'btn-refresh';
+      rejectButton.textContent = '不同意发布';
+      form.append(duplicates, button, reasonLabel, rejectButton, status);
+      rejectButton.addEventListener('click', async () => {
+        if (button.disabled || rejectButton.disabled) return;
+        const explanation = reason.value.trim();
+        if (!explanation) { status.textContent = '请填写不同意原因。'; reason.focus(); return; }
+        if (!confirm('确认不同意发布，并把原因发给提交者？')) return;
+        button.disabled = rejectButton.disabled = true;
+        try {
+          const result = await fetch(`/api/admin/competition-submissions/${encodeURIComponent(item.id)}/reject`, {
+            method: 'POST', headers: {'Authorization': 'Bearer ' + getAdminToken(), 'Content-Type': 'application/json'},
+            body: JSON.stringify({reason: explanation}),
+          });
+          const payload = await result.json();
+          if (!result.ok) { status.textContent = typeof payload.detail === 'string' ? payload.detail : '处理失败，请重试'; return; }
+          await loadCompetitionSubmissions();
+        } catch {
+          status.textContent = '处理失败，请稍后重试';
+        } finally {
+          button.disabled = rejectButton.disabled = false;
+        }
+      });
       form.addEventListener('submit', async event => {
         event.preventDefault();
-        if (button.disabled || !confirm('确认将这一版赛事资料发布到公共竞赛面板？')) return;
+        if (button.disabled) return;
         const data = Object.fromEntries(new FormData(form));
         data.url = data.url.trim() || null;
-        button.disabled = true;
+        button.disabled = rejectButton.disabled = true;
+        const inputs = form.querySelectorAll('input, textarea');
+        inputs.forEach(input => { input.disabled = true; });
         try {
+          const matches = await checkDuplicates(data, ++checkVersion);
+          if (!confirm(matches.length ? '发现可能重复的竞赛，核对后仍要发布吗？' : '确认将这一版赛事资料发布到公共竞赛面板？')) return;
           const result = await fetch(`/api/admin/competition-submissions/${encodeURIComponent(item.id)}/publish`, {
             method: 'POST', headers: {'Authorization': 'Bearer ' + getAdminToken(), 'Content-Type': 'application/json'}, body: JSON.stringify(data),
           });
@@ -262,9 +329,10 @@ async function loadCompetitionSubmissions() {
           if (!result.ok) { status.textContent = typeof payload.detail === 'string' ? payload.detail : '发布失败，请核对填写内容'; return; }
           await loadCompetitionSubmissions();
         } catch {
-          status.textContent = '发布失败，请稍后重试';
+          status.textContent = '查重或发布失败，请稍后重试';
         } finally {
-          button.disabled = false;
+          button.disabled = rejectButton.disabled = false;
+          inputs.forEach(input => { input.disabled = false; });
         }
       });
       entry.append(heading, form);

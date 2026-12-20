@@ -89,7 +89,7 @@ class Storage:
             rows = self._conn.execute("SELECT record FROM match_history WHERE owner=?", (owner,)).fetchall()
         return [json.loads(row["record"]) for row in rows]
 
-    def save_custom_competitions(self, entries, expected=None):
+    def save_custom_competitions(self, entries, expected=None, deletes=()):
         with self._lock, self._conn:
             self._conn.execute("BEGIN IMMEDIATE")
             if expected:
@@ -101,6 +101,7 @@ class Storage:
                 "ON CONFLICT(competition_id) DO UPDATE SET record=excluded.record",
                 [(record['id'], collection, json.dumps(record, ensure_ascii=False)) for collection, record in entries],
             )
+            self._conn.executemany("DELETE FROM custom_competitions WHERE collection=? AND competition_id=?", deletes)
         return True
 
     def list_custom_competitions(self, collection):

@@ -732,17 +732,21 @@ async def _custom_call(operation, *args, unavailable="自定义竞赛暂时无�
 
 
 @app.get("/api/custom-competitions")
-async def private_competitions(request: Request):
+async def private_competitions(request: Request, summary: bool = False):
     owner = await _competition_owner(request)
-    return {"success": True, "items": await _custom_call(custom_competitions.list_records, owner)}
+    items = await _custom_call(custom_competitions.list_records, owner)
+    if summary:
+        keys = ('id', 'name', 'status', 'public_id')
+        items = [{key: item[key] for key in keys if key in item} for item in items]
+    return {"success": True, "items": items}
 
 
 @app.post("/api/custom-competitions")
 async def submit_custom_competition(body: custom_competitions.CompetitionInput, request: Request):
     await _require_public_or_admin(request)
     owner = await _competition_owner(request)
-    if body.destination == "review" and not body.organizer and not body.url:
-        raise HTTPException(422, "请至少填写主办单位或公开链接，便于管理员核实")
+    if body.destination == "review" and not body.url:
+        raise HTTPException(422, "提交管理员审核时，请填写赛事公开链接")
     record = await _custom_call(custom_competitions.save, owner, body)
     return {"success": True, "item": record}
 
@@ -763,6 +767,54 @@ async def publish_competition(submission_id: str, body: custom_competitions.Comp
     if published is None:
         raise HTTPException(409, "该反馈不存在或已经发布，请刷新后查看")
     return {"success": True, "item": published}
+
+
+@app.post("/api/admin/competition-duplicates")
+async def competition_duplicates(body: custom_competitions.DuplicateQuery, request: Request):
+    if not _is_admin_request(request):
+        raise HTTPException(401, "请先登录管理面板")
+    items = await _custom_call(custom_competitions.find_duplicates, body, unavailable="暂时无法检查重复竞赛")
+    return {"success": True, "items": items}
+
+
+@app.post("/api/admin/competition-submissions/{submission_id}/reject")
+async def reject_competition(submission_id: str, body: custom_competitions.RejectionInput, request: Request):
+    if not _is_admin_request(request):
+        raise HTTPException(401, "请先登录管理面板")
+    if not await _custom_call(custom_competitions.reject, submission_id, body.reason):
+        raise HTTPException(409, "该反馈已处理或撤回，请刷新后查看")
+    return {"success": True}
+
+
+@app.delete("/api/custom-competitions/{competition_id}")
+async def delete_private_competition(competition_id: str, request: Request):
+    owner = await _competition_owner(request)
+    deleted = await _custom_call(custom_competitions.delete_private, owner, competition_id)
+    if deleted is None:
+        raise HTTPException(404, "没有找到该私有竞赛")
+    if not deleted:
+        raise HTTPException(409, "赛事状态已更新，请刷新后再删除")
+    return {"success": True}
+
+
+@app.get("/api/custom-competitions/{competition_id}")
+async def get_private_competition(competition_id: str, request: Request):
+    owner = await _competition_owner(request)
+    item = await _custom_call(custom_competitions.get, owner, competition_id)
+    if item is None:
+        raise HTTPException(404, "没有找到该私有竞赛")
+    return {"success": True, "item": item}
+
+
+@app.put("/api/custom-competitions/{competition_id}")
+async def update_private_competition_details(competition_id: str, body: custom_competitions.CompetitionDetails, request: Request):
+    owner = await _competition_owner(request)
+    updated = await _custom_call(custom_competitions.update_private, owner, competition_id, body)
+    if updated is None:
+        raise HTTPException(404, "没有找到该私有竞赛")
+    if updated is False:
+        raise HTTPException(409, "赛事状态已更新，请刷新后再次编辑")
+    return {"success": True, "item": updated}
 
 
 @app.get("/api/public-custom-competitions")
