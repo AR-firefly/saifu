@@ -1,6 +1,7 @@
 from fastapi.testclient import TestClient
 
 import main
+from match import engine
 from services import custom_competitions
 from storage import Storage
 
@@ -45,13 +46,24 @@ def test_private_competitions_and_submissions_are_separate(tmp_path, monkeypatch
     pending = client.get(inbox, headers=admin).json()["items"]
     assert [record["name"] for record in pending] == ["公开设计赛"]
     publish = f"{inbox}/{pending[0]['id']}/publish"
-    edited = {"name": "全国公开设计赛", "organizer": "设计协会", "format": "初赛和决赛", "requirements": "要求提交设计报告"}
+    edited = {"name": "全国公开设计赛", "organizer": "设计协会", "format": "初赛和决赛", "requirements": "要求提交设计报告", "url": "https://www.example.org/design/"}
     assert client.post(publish, headers=alice, json=edited).status_code == 401
     published = client.post(publish, headers=admin, json=edited)
     assert published.status_code == 200, published.text
     public_item = published.json()["item"]
     assert client.get(inbox, headers=admin).json()["items"] == []
     assert client.get("/api/public-custom-competitions").json()["items"] == [public_item]
+    duplicates = '/api/admin/competition-duplicates'
+    assert client.post(duplicates, headers=alice, json={'name': edited['name']}).status_code == 401
+    assert client.post(duplicates, headers=admin, json={'name': '院系内部设计赛'}).json()['items'] == []
+    matches = client.post(duplicates, headers=admin, json={'name': '其他名字', 'url': 'http://example.org/design'}).json()['items']
+    assert matches[0]['id'] == public_item['id'] and '公开链接一致' in matches[0]['reasons']
+    assert any(row['source'] == 'knowledge' for row in client.post(duplicates, headers=admin, json={'name': '蓝桥杯'}).json()['items'])
+    monkeypatch.delenv('SAIFU_DEMO_MODE')
+    monkeypatch.setattr(engine, 'search_competitions', lambda queries: [])
+    match = engine.match_competitions({'major': '设计', 'skills': '设计报告'})
+    assert any(result['_kb_id'] == public_item['id'] for result in match['open'])
+    assert not any(result['_kb_id'] in {item['id'], submitted_private['id']} for result in match['open'])
     assert client.post(publish, headers=admin, json=edited).status_code == 409
     original = client.get(api, headers=alice).json()["items"][0]
     assert original["name"] == "公开设计赛" and original["public_id"] == public_item["id"]

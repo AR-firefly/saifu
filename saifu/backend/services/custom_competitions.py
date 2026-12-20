@@ -1,12 +1,17 @@
 """Store private competitions and administrator submissions in separate collections."""
 import json
 import time
+import unicodedata
+import re
+from difflib import SequenceMatcher
 from typing import Annotated, Literal
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 from pydantic import AnyHttpUrl, BaseModel, Field, StringConstraints
 
 from services.budget import REDIS_KEY_PREFIX, _redis_enabled, _redis_command
+from services.knowledge_base import COMPETITION_FACTS
 from storage import get_storage
 
 
@@ -28,6 +33,55 @@ class CompetitionDetails(BaseModel):
 
 class CompetitionInput(CompetitionDetails):
     destination: Literal["private", "review"]
+
+
+class DuplicateQuery(BaseModel):
+    name: ShortText = ''
+    organizer: ShortText = ''
+    url: Annotated[str, StringConstraints(max_length=500)] = ''
+
+
+def normalize_label(value):
+    return ''.join(char for char in unicodedata.normalize('NFKC', value or '').casefold() if char.isalnum())
+
+
+def normalize_url(value):
+    try:
+        url = urlsplit((value or '').strip())
+        if url.scheme not in {'https', 'http'} or not url.hostname:
+            return ''
+        # Ignore scheme, trailing slash, and fragments, but keep query strings that may identify an event.
+        port = f':{url.port}' if url.port not in (None, 80, 443) else ''
+        query = '?' + url.query if url.query else ''
+        return url.hostname.removeprefix('www.') + port + url.path.rstrip('/') + query
+    except ValueError:
+        return ''
+
+
+def find_duplicates(query):
+    name, organizer, url = normalize_label(query.name), normalize_label(query.organizer), normalize_url(query.url)
+    if not name and not url:
+        return []
+    baseline = {entry['id']: entry for entry in COMPETITION_FACTS.values()}
+    candidates = []
+    for source, records in [('knowledge', baseline.values()), ('published', list_records('public'))]:
+        for entry in records:
+            names = [entry['name'], entry.get('full_name'), *re.split(r'[;；、,，/|]', entry.get('alt_name') or '')]
+            labels = [normalize_label(value) for value in names if value]
+            same_name = bool(name and name in labels)
+            same_url = bool(url and url == normalize_url(entry.get('url')))
+            same_organizer = bool(organizer and organizer == normalize_label(entry.get('organizer')))
+            similarity = max((SequenceMatcher(None, name, other).ratio() for other in labels if min(len(name), len(other)) >= 4), default=0)
+            contains_name = any(min(len(name), len(other)) >= 3 and (name in other or other in name) for other in labels)
+            similar = not same_name and (contains_name or similarity >= (0.70 if same_organizer else 0.82))
+            if not (same_name or same_url or similar):
+                continue
+            reasons = [label for matches, label in [(same_name, '名称或别名一致'), (same_url, '公开链接一致'),
+                       (similar, '赛事名称相似'), (same_organizer, '主办单位一致')] if matches]
+            score = 100 * same_url + 80 * same_name + 20 * same_organizer + (10 * similarity if similar else 0)
+            candidates.append((score, {'id': entry['id'], 'name': entry['name'], 'source': source,
+                                       'organizer': entry.get('organizer') or '', 'reasons': reasons}))
+    return [item for _, item in sorted(candidates, key=lambda candidate: candidate[0], reverse=True)[:8]]
 
 
 def _key(collection):

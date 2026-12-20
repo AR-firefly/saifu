@@ -732,7 +732,7 @@ def _kb_entry_to_result(entry: dict, score: int, hit_count: int, profile: dict) 
     }
 
 
-def local_match_from_kb(profile: dict, top_n: int = 15) -> list[dict]:
+def local_match_from_kb(profile: dict, top_n: int = 15, entries=None) -> list[dict]:
     """从 84 项 A 类竞赛知识库中本地匹配（不联网，不用 LLM）。
 
     v2 匹配策略（替代原来的「关键词子串包含」）：
@@ -752,7 +752,7 @@ def local_match_from_kb(profile: dict, top_n: int = 15) -> list[dict]:
     seen_ids: set = set()
     scored: list[tuple[dict, int, int]] = []  # (entry, score, hit_count)
 
-    for key, entry in COMPETITION_FACTS.items():
+    for entry in (COMPETITION_FACTS.values() if entries is None else entries):
         cid = entry.get("id")
         if cid in seen_ids:
             continue

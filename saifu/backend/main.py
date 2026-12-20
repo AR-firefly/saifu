@@ -765,6 +765,14 @@ async def publish_competition(submission_id: str, body: custom_competitions.Comp
     return {"success": True, "item": published}
 
 
+@app.post("/api/admin/competition-duplicates")
+async def competition_duplicates(body: custom_competitions.DuplicateQuery, request: Request):
+    if not _is_admin_request(request):
+        raise HTTPException(401, "请先登录管理面板")
+    items = await _custom_call(custom_competitions.find_duplicates, body, unavailable="暂时无法检查重复竞赛")
+    return {"success": True, "items": items}
+
+
 @app.get("/api/public-custom-competitions")
 async def published_competitions():
     return {"success": True, "items": await _custom_call(custom_competitions.list_records, "public")}

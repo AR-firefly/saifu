@@ -47,6 +47,21 @@ class TestMatchFlow(unittest.TestCase):
         self.assertIn("note", result)
         self.assertGreater(len(result["open"]), 0)
 
+    def test_published_candidate_keeps_its_id_when_model_finds_the_same_event(self):
+        approved = {"id": "public-test", "name": "交互设计挑战赛", "requirements": "交互设计与界面设计",
+                    "url": "https://example.org/contest"}
+        model_item = {"name": approved["name"], "type": "competition", "match_score": 90,
+                      "official_url": approved["url"]}
+        profile = {"major": "交互设计", "skills": "界面设计"}
+        with patch.object(engine.custom_competitions, "list_records", return_value=[approved]) as source, \
+             patch.object(engine, "search_competitions", return_value=[{"title": approved["name"], "url": approved["url"], "content": "交互设计"}]), \
+             patch.object(engine, "call_deepseek_json", return_value=[model_item]) as model:
+            result = engine.match_competitions(profile)
+        source.assert_called_once_with("public")
+        matching = [item for item in result["open"] if item["name"] == approved["name"]]
+        self.assertEqual([item.get("_kb_id") for item in matching], [approved["id"]])
+        self.assertIn("管理员核验的公开候选", model.call_args_list[0].kwargs["messages"][0]["content"])
+
 
 if __name__ == "__main__":
     unittest.main()
