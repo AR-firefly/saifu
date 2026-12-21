@@ -47,6 +47,13 @@ CREATE TABLE IF NOT EXISTS custom_competitions (
 );
 CREATE INDEX IF NOT EXISTS idx_custom_collection ON custom_competitions(collection);
 
+CREATE TABLE IF NOT EXISTS account_plans (
+    owner TEXT NOT NULL,
+    plan_id TEXT NOT NULL,
+    record TEXT NOT NULL,
+    PRIMARY KEY(owner, plan_id)
+);
+
 CREATE TABLE IF NOT EXISTS quota (
     client_key TEXT PRIMARY KEY,
     used       INTEGER NOT NULL DEFAULT 0,
@@ -72,6 +79,21 @@ class Storage:
             self._conn.executescript(_SCHEMA)
 
     # ───────────────────────── 任务 ─────────────────────────
+
+    def list_plans(self, owner):
+        with self._lock:
+            rows = self._conn.execute("SELECT record FROM account_plans WHERE owner=?", (owner,))
+            return [json.loads(row["record"]) for row in rows]
+
+    def save_plan(self, owner, record, only_if_missing=False):
+        with self._lock, self._conn:
+            operation = "IGNORE" if only_if_missing else "REPLACE"
+            self._conn.execute(f"INSERT OR {operation} INTO account_plans VALUES (?, ?, ?)",
+                               (owner, record["id"], json.dumps(record, ensure_ascii=False)))
+
+    def delete_plan(self, owner, plan_id):
+        with self._lock, self._conn:
+            self._conn.execute("DELETE FROM account_plans WHERE owner=? AND plan_id=?", (owner, plan_id))
 
     def save_match_history(self, owner: str, record: dict):
         with self._lock, self._conn:

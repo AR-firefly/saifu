@@ -10,7 +10,7 @@ import { renderNav, bindNav } from './components/navbar.js';
 import home from './pages/home.js';
 import login from './pages/login.js';
 import profileForm from './pages/profileForm.js';
-import matchResult from './pages/matchResult.js';
+import matchResult, { stopMatchView } from './pages/matchResult.js';
 import matchHistory, { renderMatchHistory } from './pages/matchHistory.js';
 import { listMatchHistory } from './api/match.js';
 import { toast } from './components/toast.js';
@@ -58,6 +58,14 @@ function showMatchHistory() {
   }
   const history = app.querySelector('#matchHistory');
   if (!history || !historyLoaded) return;
+  const preview = app.querySelector('#matchPreview');
+  const selected = records.find(isActive) || records[0];
+  if (preview && selected && preview.dataset.task !== selected.task_id) {
+    const page = matchResult({query: {task_id: selected.task_id}, embedded: true});
+    preview.dataset.task = selected.task_id;
+    preview.innerHTML = page.html;
+    page.after(preview);
+  }
   if (historyError) history.textContent = historyError;
   else history.innerHTML = renderMatchHistory(records);
 }
@@ -122,7 +130,9 @@ function render() {
     return;
   }
 
-  const page = route.page({ params, query, path });
+  stopMatchView();
+  const restoreMatch = path === '/match' && !query.task_id;
+  const page = (restoreMatch ? matchHistory : route.page)({ params, query, path });
   const navKey = page.nav || route.nav;
 
   navHost.innerHTML = renderNav(navKey);
@@ -148,7 +158,8 @@ function escapeHtml(s) {
 
 window.addEventListener('hashchange', () => {
   render();
-  if (parseHash().path === '/matches') refreshMatchHistory();
+  const {path, query} = parseHash();
+  if (path === '/matches' || (path === '/match' && !query.task_id)) refreshMatchHistory();
 });
 
 // 首次进入：没有 hash 就补一个，保证地址栏可分享

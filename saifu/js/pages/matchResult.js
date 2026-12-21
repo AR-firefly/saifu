@@ -62,6 +62,13 @@ export function toResultCard(item = {}) {
   };
 }
 
+let activeSubscription;
+
+export function stopMatchView() {
+  activeSubscription?.abort();
+  activeSubscription = null;
+}
+
 export default function matchResult(ctx = {}) {
   const taskId = String(ctx.query?.task_id || '').trim();
   const profile = store.profile || {};
@@ -89,16 +96,16 @@ export default function matchResult(ctx = {}) {
     nav: 'match',
     html: `<div class="page">
   <div class="page-head">
-    <h1>🎯 AI 调研结果</h1>
+    <h2>${ctx.embedded ? '最近匹配进度与结果' : '🎯 AI 调研结果'}</h2>
     <p id="matchProfileSummary"></p>
-    <a href="#/matches">查看全部匹配记录</a>
+    ${ctx.embedded ? '' : '<a href="#/matches">查看全部匹配记录</a>'}
   </div>
 
   <div class="match-loading" id="matchLoading">
     <div class="spinner"></div>
     <p id="matchStatus">任务已提交，正在等待调研结果…</p>
     <ol class="match-progress" id="matchTimeline" role="log" aria-label="调研进度" aria-live="polite" aria-relevant="additions" tabindex="0" hidden></ol>
-    <button class="btn btn-ghost" id="backgroundMatch" type="button">后台继续</button>
+    <button class="btn btn-ghost" id="backgroundMatch" type="button" ${ctx.embedded ? 'hidden' : ''}>后台继续</button>
   </div>
 
   <div class="match-error" id="matchError" hidden>
@@ -114,6 +121,7 @@ export default function matchResult(ctx = {}) {
 </div>`,
 
     after(root) {
+      activeSubscription?.abort();
       const loading = root.querySelector('#matchLoading');
       const status = root.querySelector('#matchStatus');
       const errorBox = root.querySelector('#matchError');
@@ -180,6 +188,7 @@ export default function matchResult(ctx = {}) {
         async function startPolling(id) {
           if (pollAbort) pollAbort.abort();
           pollAbort = new AbortController();
+          activeSubscription = pollAbort;
           loading.hidden = false;
           errorBox.hidden = true;
           resultBox.hidden = true;
@@ -207,9 +216,7 @@ export default function matchResult(ctx = {}) {
           }
         }
 
-        window.addEventListener('hashchange', () => {
-          if (pollAbort) pollAbort.abort();
-        }, { once: true });
+
 
         retryBtn.addEventListener('click', async () => {
           retryBtn.disabled = true;

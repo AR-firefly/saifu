@@ -1,25 +1,56 @@
-name: Deploy Frontend to GitHub Pages
+name: Test and publish Pages
 
 on:
+  pull_request:
   push:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install backend dependencies
+        run: pip install -r saifu/backend/requirements.txt -r saifu/backend/requirements-dev.txt
+      - name: Run backend tests
+        env:
+          SAIFU_DB_PATH: ${{ runner.temp }}/saifu.db
+          PYTHON_DOTENV_DISABLED: '1'
+        run: python -m pytest -q saifu/backend/tests
+      - name: Verify generated registration data
+        run: |
+          python saifu/backend/services/registration.py
+          git diff --exit-code -- saifu/js/data/registration.js
+      - name: Test frontend sync and progress
+        run: node --test .github/tests/frontend.mjs
+      - name: Build and check Pages files
+        run: python .github/scripts/build_pages.py _site
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pages-site
+          path: _site/
+
   deploy:
+    needs: check
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
-
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Prepare deploy directory
-        run: |
-          mkdir -p _site
-          cp -r saifu/* _site/
-
-      - name: Deploy to gh-pages
-        uses: peaceiris/actions-gh-pages@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: pages-site
+          path: _site
+      - uses: peaceiris/actions-gh-pages@v4
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           publish_dir: _site

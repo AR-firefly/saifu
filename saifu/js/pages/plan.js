@@ -12,6 +12,9 @@ import { store } from '../store.js';
 import { go } from '../router.js';
 import { generatePlan } from '../api/plan.js';
 
+import { importLocalPlans, accountItems, cloudEnabled, loadAccountPlans, needsLoad, refreshOnEntry, removeSavedPlan, savePlan } from '../api/savedPlans.js';
+
+window.addEventListener('hashchange', refreshOnEntry);
 const PLAN_SOURCE = 'api';
 
 function cleanList(value) {
@@ -34,7 +37,7 @@ export function toStoredPlan(raw, competition) {
   };
 }
 
-function savedPlans() {
+function localPlans() {
   return (store.plans || []).filter((p) => p && p.source === PLAN_SOURCE &&
     (!String(p.id).startsWith('custom-') || (p.owner && p.owner === store.user?.username)));
 }
@@ -111,7 +114,25 @@ function exportHTML(p) {
 }
 
 export default function plan(ctx = {}) {
-  const plans = savedPlans();
+  if (needsLoad()) return {
+    title: '我的竞赛规划', nav: 'plans',
+    html: '<div class="page" id="planSync">正在读取账号规划…</div>',
+    async after(root) {
+      const box = root.querySelector('#planSync');
+      try { await loadAccountPlans(); if (box.isConnected) store.emit(); }
+      catch (err) {
+        if (!box.isConnected) return;
+        box.textContent = err.message + ' ';
+        const retry = document.createElement('button');
+        retry.textContent = '重新读取';
+        retry.onclick = () => store.emit();
+        box.append(retry);
+      }
+    },
+  };
+  const plans = cloudEnabled() ? accountItems() : localPlans();
+  const legacy = cloudEnabled() ? localPlans() : [];
+  const pageToken = store.token;
   const activeId = ctx.params?.id ? String(ctx.params.id) : (plans.length ? String(plans[0].id) : '');
   const competition = activeId ? byId(activeId) : null;
   const active = activeId ? plans.find((p) => String(p.id) === activeId) : null;
@@ -151,9 +172,16 @@ export default function plan(ctx = {}) {
     <h1>🗓️ 我的竞赛规划</h1>
     <p>规划过的比赛都在这里，点左边切换查看；也可以去竞赛列表新增规划。</p>
   </div>
+  ${legacy.length ? '<button class="btn btn-outline" id="importPlans">导入本机旧规划（' + legacy.length + '）</button>' : ''}
   ${body}
 </div>`,
     after(root) {
+      root.querySelector('#importPlans')?.addEventListener('click', async () => {
+        if (!confirm('导入本机旧规划到当前账号？同一赛事已有云端规划时保留云端版本。')) return;
+        try {
+          await importLocalPlans(legacy);
+        } catch (err) { toast(err.message, 'err'); }
+      });
       root.querySelectorAll('.plan-item').forEach((btn) => {
         btn.addEventListener('click', () => { location.hash = '#/plans/' + btn.dataset.id; });
       });
@@ -168,9 +196,11 @@ export default function plan(ctx = {}) {
           if (w) { w.document.write(exportHTML(active)); w.document.close(); }
           else toast('浏览器拦截了新窗口，请允许弹出', 'err');
         });
-        root.querySelector('#removePlan')?.addEventListener('click', () => {
+        root.querySelector('#removePlan')?.addEventListener('click', async () => {
+          if (!cloudEnabled()) location.hash = '#/plans';
+          try { await removeSavedPlan(active.id); } catch (err) { toast(err.message, 'err'); return; }
           location.hash = '#/plans'; // 先离开带 id 的路由，避免重渲染时重新生成
-          store.removePlan(active.id);
+          store.emit();
           toast('已删除');
         });
       }
@@ -206,11 +236,11 @@ export default function plan(ctx = {}) {
             return;
           }
           const saved = toStoredPlan(res.data.plan, competition);
-          toast('规划已生成');
-          store.addPlan(saved);
+
+          if (pageToken === store.token) await savePlan(saved);
         } catch (err) {
           if (!alive) return;
-          showError('规划生成失败，请稍后重试');
+          showError(err.message || '规划生成失败，请稍后重试');
         } finally {
           busy = false;
           if (alive && retryBtn) retryBtn.disabled = false;

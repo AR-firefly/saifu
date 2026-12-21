@@ -40,6 +40,19 @@ export const store = {
 
   /** 登录成功后写入：token + 用户信息 */
   signIn(token, user) {
+    const previousName = this.user?.username;
+    const nextName = user?.username;
+    if (previousName && previousName !== nextName) {
+      write(K.plans + ':' + previousName, this.plans);
+      this.plans = [];
+    }
+    if (nextName) {
+      const archived = read(K.plans + ':' + nextName, []);
+      const ids = new Set(this.plans.map(p => String(p.id)));
+      this.plans = [...this.plans, ...archived.filter(p => !ids.has(String(p.id)))];
+      write(K.plans, this.plans);
+      write(K.plans + ':' + nextName, null);
+    }
     this.token = token || '';
     this.user = user || null;
     write(K.token, this.token);
@@ -49,6 +62,9 @@ export const store = {
 
   /** 退出：清 token 与本地画像缓存，云端画像保留（下次登录再拉） */
   signOut() {
+    if (this.user?.username && this.plans.length) {
+      write(K.plans + ':' + this.user.username, this.plans);
+    }
     this.token = '';
     this.user = null;
     this.profile = null;

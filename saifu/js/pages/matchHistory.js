@@ -20,6 +20,7 @@ export default function matchHistory() {
   return { title: '我的匹配', nav: 'match', html: `<div class="page">
     <div class="page-head"><h1>我的匹配</h1><p>查看每次调研的进度和结果。</p></div>
     <p><a class="btn btn-primary" href="#/profile">开始新调研</a></p>
+    <div id="matchPreview"></div>
     <div class="match-history" id="matchHistory" aria-live="polite">正在读取调研记录…</div>
   </div>` };
 }
