@@ -83,7 +83,12 @@ class TestLocalMatch(unittest.TestCase):
         plain = local_match_from_kb({"major": "计算机"}, entries=entries)
         repeated = local_match_from_kb({"major": "计算机", "interest": ["计算机 / 技术"]}, entries=entries)
         self.assertEqual(len(plain), 1)
-        self.assertEqual(plain, repeated)
+        # 新增的 match_explanation 可以把重复命中列为另一条画像依据；总分和推荐理由仍不能重复计分。
+        self.assertEqual(plain[0]["match_score"], repeated[0]["match_score"])
+        self.assertEqual(plain[0]["match_reason"], repeated[0]["match_reason"])
+        self.assertEqual(plain[0]["match_explanation"]["dimensions"],
+                         [{"key": "major", "label": "专业匹配", "score": plain[0]["match_explanation"]["strengths"][0]["strength"]}])
+        self.assertIn("interest", [item["key"] for item in repeated[0]["match_explanation"]["dimensions"]])
         self.assertEqual(local_match_from_kb({"goals": ["拿奖金"]}, entries=entries), [])
         self.assertEqual(local_match_from_kb({"skills": "AI"}, entries=[{"name": "RAICOM"}]), [])
 

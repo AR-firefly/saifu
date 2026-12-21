@@ -645,6 +645,129 @@ def _best_match(fields, terms):
     return best
 
 
+_EXPLANATION_KINDS = (
+    ("专业", "major", "专业匹配"),
+    ("技能", "skill", "技能匹配"),
+    ("兴趣", "interest", "兴趣匹配"),
+    ("目标", "goal", "目标匹配"),
+)
+_EXPLANATION_BY_SOURCE = {key: (kind, label) for key, kind, label in _EXPLANATION_KINDS}
+
+_PENDING_EDUCATION_LABELS = {"分组要求见详情", "设高职或专科组", "含专科或高职", "职业院校在校生"}
+
+
+def _profile_items(value):
+    if isinstance(value, (list, tuple)):
+        return [str(item).strip() for item in value if item is not None and str(item).strip()]
+    if isinstance(value, str):
+        return [item.strip() for item in _re.split(r"[,，、;；\n]+", value) if item.strip()]
+    return []
+
+
+def _term_source(profile, key, term):
+    """Find the value the user entered that produced a matched term."""
+    if key == "专业":
+        return str(profile.get("major") or "").strip() or term
+    if key == "技能":
+        values = []
+        for field in ("skills", "other_skills", "tools", "tech_directions"):
+            values.extend(_profile_items(profile.get(field)))
+        for answers in (profile.get("followups") or {}).values():
+            values.extend(_profile_items(answers))
+        matched = list(dict.fromkeys(value for value in values if term in _terms(value)))
+        return "、".join(matched) or "、".join(values[:4]) or term
+    if key == "兴趣":
+        values = _profile_items(profile.get("interests") or profile.get("interest"))
+        matched = list(dict.fromkeys(value for value in values if term in _terms(value)))
+        return "、".join(matched) or "、".join(values) or term
+    if key == "目标":
+        values = _profile_items(profile.get("goals") or profile.get("goal"))
+        matched = list(dict.fromkeys(
+            value for value in values
+            if term == value or term in _GOAL_TERMS.get(value, [value]) or term in _terms(value)
+        ))
+        return "、".join(matched) or "、".join(values) or term
+    return term
+
+
+def _excerpt(text, term, radius=24):
+    """A short excerpt around the matched word, never an invented quote."""
+    text = _re.sub(r"\s+", " ", str(text or "")).strip()
+    pos = text.find(term)
+    if pos < 0:
+        return ""
+    start = max(0, pos - radius)
+    end = min(len(text), pos + len(term) + radius)
+    return ("…" if start else "") + text[start:end].strip() + ("…" if end < len(text) else "")
+
+
+def _dimensions_from_reason(reason):
+    """Read only the numeric scores the engine/LLM actually returned in match_reason."""
+    text = str(reason or "")
+    patterns = (
+        ("major", "专业匹配", r"专业匹配度\s*[:：]\s*(\d{1,3})"),
+        ("schedule", "年级/时间合适度", r"年级\s*[\/／、]?\s*时间\s*合适度\s*[:：]\s*(\d{1,3})"),
+        ("interest", "兴趣/目标契合度", r"兴趣\s*[\/／、]?\s*目标\s*契合度\s*[:：]\s*(\d{1,3})"),
+    )
+    found = []
+    for key, label, pattern in patterns:
+        match = _re.search(pattern, text)
+        if not match:
+            continue
+        value = int(match.group(1))
+        if 0 <= value <= 100:
+            found.append({"key": key, "label": label, "score": value})
+    return found
+
+
+def build_match_explanation(profile, entry, strengths=None, dimensions=None, workload_note=""):
+    """Build the additive "why recommended" payload from real match fields.
+
+    Local matches pass the scoring evidence they already computed. LLM matches
+    only get the numeric sub-scores that were actually present in match_reason;
+    no value is derived from the total match_score.
+    """
+    profile = profile or {}
+    label = str(entry.get("education_label") or "").strip()
+    level = str(profile.get("education_level") or "").strip()
+    if not label:
+        education = {
+            "status": "pending",
+            "value": "",
+            "detail": "赛事资料里没有可识别的明确学历限制，请以本届通知确认学历与组别要求。",
+        }
+    elif label in _PENDING_EDUCATION_LABELS or not level:
+        education = {
+            "status": "pending",
+            "value": label,
+            "detail": (f"赛事资料只识别到「{label}」，需按本届对应组别通知确认；"
+                       if label in _PENDING_EDUCATION_LABELS
+                       else f"赛事要求为「{label}」，画像未填写在读层次，需先确认。"),
+        }
+    else:
+        education = {
+            "status": "clear",
+            "value": label,
+            "detail": f"赛事要求识别为「{label}」，已按画像中的在读层次「{level}」筛选；以本届对应组别通知为准。",
+        }
+
+    dims = dimensions if dimensions is not None else _dimensions_from_reason(entry.get("match_reason"))
+    gaps = []
+    if dims and all(item.get("key") in {"major", "skill", "interest", "goal"} for item in dims):
+        if not any(item.get("key") == "skill" for item in dims):
+            gaps.append("画像里暂时找不到与赛事直接对应的技能优势；可先按赛事作品类别提到的方向补基础，或检查技能是否漏填。")
+    elif not strengths:
+        gaps.append("这条结果只有简短文字理由，没有更多可逐项核对的画像依据。")
+    if workload_note and "超出" in workload_note:
+        gaps.append(workload_note + "。可调整每周投入，或换一项时间更合适的赛事。")
+    return {
+        "eligibility": education,
+        "strengths": list(strengths or []),
+        "gaps": gaps,
+        "dimensions": dims or [],
+    }
+
+
 def _rank_entry(entry, terms, profile):
     requirements = str(entry.get("requirements") or "")
     if not eligible(requirements, profile):
@@ -668,9 +791,26 @@ def _rank_entry(entry, terms, profile):
     score = 35 + 32 * strongest
     credited = set()
     reasons = []
+    strengths = []
+    dimensions = []
     for key, points in (("专业", 12), ("技能", 11), ("兴趣", 6), ("目标", 4)):
         strength, term, label = hits[key]
-        if not term or term in credited:
+        if not term:
+            continue
+        kind, display_label = _EXPLANATION_BY_SOURCE[key]
+        dimensions.append({"key": kind, "label": display_label, "score": round(strength * 100)})
+        source = _term_source(profile, key, term)
+        basis_text = next((text for field_label, text, _ in fields if field_label == label), "")
+        strengths.append({
+            "kind": kind,
+            "label": display_label,
+            "profile_value": source,
+            "field": label,
+            "term": term,
+            "excerpt": _excerpt(basis_text, term),
+            "strength": round(strength * 100),
+        })
+        if term in credited:
             continue
         credited.add(term)
         score += points * strength
@@ -678,7 +818,8 @@ def _rank_entry(entry, terms, profile):
     adjustment, note = workload(requirements + "。" + str(entry.get("format") or ""), profile.get("time_commitment"))
     if note:
         reasons.append(note)
-    return min(100, score + adjustment), "；".join(reasons)
+    details = {"strengths": strengths, "dimensions": dimensions, "workload_note": note}
+    return min(100, score + adjustment), "；".join(reasons), details
 
 
 def _kb_entry_to_result(entry: dict, score: int, reason: str) -> dict:
@@ -766,11 +907,21 @@ def local_match_from_kb(profile: dict, top_n: int = 15, entries=None) -> list[di
         seen.add(key)
         rank = _rank_entry(entry, terms, profile)
         if rank:
-            score, reason = rank
-            scored.append((score, entry, reason))
+            score, reason, details = rank
+            scored.append((score, entry, reason, details))
     scored.sort(key=lambda row: (-row[0], row[1].get("name", "")))
-    return [annotate(with_education(_kb_entry_to_result(entry, round(score), reason)))
-            for score, entry, reason in scored[:top_n]]
+    items = []
+    for score, entry, reason, details in scored[:top_n]:
+        item = annotate(with_education(_kb_entry_to_result(entry, round(score), reason)))
+        item["match_explanation"] = build_match_explanation(
+            profile,
+            item,
+            strengths=details["strengths"],
+            dimensions=details["dimensions"],
+            workload_note=details["workload_note"],
+        )
+        items.append(item)
+    return items
 
 
 def get_kb_competition_list() -> str:

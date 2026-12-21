@@ -1,4 +1,4 @@
-// 由 backend/services/registration.py 生成
+// 由 backend/data/registration.json 生成，勿手改
 export const WINDOWS = {
   "1": {
     "source": "教育部·2026",

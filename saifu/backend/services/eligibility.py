@@ -88,12 +88,13 @@ def workload(text, preference):
 
 
 if __name__ == "__main__":
-    # 从同一套判断生成静态列表所用标签。修改规则或知识库后运行 python services/eligibility.py。
-    import json
+    # 兼容旧入口；正式维护请用 python backend/scripts/sync_competition_data.py generate。
+    import sys
     from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from services.competition_data import education_labels, render_education_js
     root = Path(__file__).resolve().parents[2]
+    import json
     data = json.loads((root / "backend/data/84项A类竞赛知识库.json").read_text(encoding="utf8"))
-    labels = {row["id"]: label for row in data if (label := education_rule(row["requirements"])[0])}
     (root / "js/data/education.js").write_text(
-        "// 由 backend/services/eligibility.py 生成\nexport const EDUCATION = " +
-        json.dumps(labels, ensure_ascii=False, indent=2) + ";\n", encoding="utf8")
+        render_education_js(education_labels(data)), encoding="utf8")

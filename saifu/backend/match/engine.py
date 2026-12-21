@@ -12,7 +12,7 @@ from services.knowledge_base import (
     enrich_with_facts, classify_competition,
     get_benefit_text, get_pitfall_text, find_related_case,
     COMPETITION_FACTS, local_match_from_kb, get_kb_competition_list,
-    MYTHS, TIPS,
+    MYTHS, TIPS, build_match_explanation,
 )
 from services.validation import cross_source_verify, self_review_results
 from services.schemas import validate_competitions, validate_personal_summary
@@ -541,7 +541,8 @@ def match_competitions(profile: dict, api_key: str | dict | None = None, on_prog
         existing = next((by_identity[key] for key in identity_keys(candidate)
                          if key in by_identity and not by_identity[key].get("_from_kb")), None)
         if existing is not None:
-            for key in ("_kb_id", "_from_kb", "match_score", "match_reason", "recommend_index"):
+            for key in ("_kb_id", "_from_kb", "match_score", "match_reason", "recommend_index",
+                        "match_explanation"):
                 existing[key] = candidate[key]
             if candidate["source_type"] == "管理员核验":
                 for key in ("name", "official_url", "source_type", "cat"):
@@ -560,6 +561,9 @@ def match_competitions(profile: dict, api_key: str | dict | None = None, on_prog
 
     competitions = filter_candidates(competitions)
     closed_list = filter_candidates(closed_list)
+    for item in competitions + closed_list:
+        if not isinstance(item.get("match_explanation"), dict):
+            item["match_explanation"] = build_match_explanation(profile, item)
 
     return {
         "success": True,

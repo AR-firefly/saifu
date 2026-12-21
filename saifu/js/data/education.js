@@ -1,4 +1,4 @@
-// 由 backend/services/eligibility.py 生成
+// 由 backend/services/eligibility.py 的 education_rule 生成，勿手改
 export const EDUCATION = {
   "2": "含专科或高职",
   "3": "含专科或高职",

@@ -120,6 +120,32 @@ python -m uvicorn main:app --host 0.0.0.0 --port 8000
 
 ---
 
+## 竞赛数据维护
+
+三份前端静态文件只能由源数据生成，不要手改：
+
+| 内容 | 维护位置（源头） | 生成文件 |
+|---|---|---|
+| 基础赛事资料 | `backend/data/84项A类竞赛知识库.json` | `js/data/competitions.js` |
+| 报名窗口 / 适用范围 | `backend/data/registration.json` | `js/data/registration.js` |
+| 在读层次提示 | `backend/services/eligibility.py` 的 `education_rule()` | `js/data/education.js` |
+
+运行目录：本 README 所在目录（与 `backend/`、`js/` 同级）。在 Git 仓库根目录执行时，将命令开头的 `backend/` 换成 `saifu/backend/`。
+
+```powershell
+# 只读校验：不写文件。退出码 0 通过，1 失败；失败会指出文件与赛事 ID。
+python backend/scripts/sync_competition_data.py validate
+
+# 按源数据确定性重写三份 js/data 静态文件；重复运行不会产生新差异。
+python backend/scripts/sync_competition_data.py generate
+```
+
+改数据的顺序：改源文件 → 跑 `validate` 确认能拦住旧静态文件 → 跑 `generate` → 再跑 `validate` 确认通过。校验会检查赛事 ID 唯一、报名记录都能关联到赛事、学历标签能由规则复算、静态文件与源数据一致。CI 可直接运行上面的 `validate` 命令并按退出码判断。
+
+日期与缺失值按源文件原样保留：`end` 只有日期时，截止日按北京时间覆盖当天全天（例如 `2026-12-30` 到 `2026-12-30 23:59:59+08:00` 仍有效）；只有截止日、没有开始日时只显示截止日，报名状态仍为“时间待确认”；没有核验来源或缺失链接时不生成猜测日期。`scope`（适用赛道）与 `notice_url` / `source_url` 等来源链接也一并原样进入前端静态数据。旧的 `backend/services/registration.py`、`eligibility.py` 直接运行仅作兼容入口，输出格式与统一命令一致。
+
+---
+
 ## 费用
 
 | 项目 | 月费 |

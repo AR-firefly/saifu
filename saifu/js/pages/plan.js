@@ -19,10 +19,43 @@ function cleanList(value) {
   return value.map((item) => String(item ?? '').trim()).filter(Boolean);
 }
 
+function positiveNumber(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const number = Number(value);
+  return Number.isFinite(number) && number > 0 ? Math.round(number * 100) / 100 : null;
+}
+
+function cleanWeeklyPlan(value) {
+  if (!Array.isArray(value)) return [];
+  return value.map((week, index) => {
+    const tasks = (Array.isArray(week?.tasks) ? week.tasks : []).map((task) => {
+      const name = String(task?.task ?? '').trim();
+      const outcome = String(task?.outcome ?? '').trim();
+      const hours = positiveNumber(task?.hours);
+      return name && outcome && hours ? { task: name, hours, outcome } : null;
+    }).filter(Boolean);
+    if (!tasks.length) return null;
+    const sum = Math.round(tasks.reduce((total, task) => total + task.hours, 0) * 100) / 100;
+    return {
+      week: Number.isFinite(Number(week?.week)) ? Number(week.week) : index + 1,
+      focus: String(week?.focus ?? '').trim(),
+      tasks,
+      totalHours: sum,
+    };
+  }).filter(Boolean);
+}
+
+function formatHours(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return '';
+  return Number.isInteger(number) ? String(number) : String(Math.round(number * 100) / 100);
+}
+
 /** 把接口返回的规划整理成列表页保存的结构（旧本地 mock 数据没有 source，会被隐藏）。 */
 export function toStoredPlan(raw, competition) {
   const p = raw || {};
   const c = competition || {};
+  const weeklyBudget = positiveNumber(p.weeklyBudget);
   return {
     id: c.id,
     name: String(p.name || c.name || '这项竞赛'),
@@ -30,6 +63,9 @@ export function toStoredPlan(raw, competition) {
     timePlan: String(p.timePlan || ''),
     learning: cleanList(p.learning),
     experience: String(p.experience || ''),
+    weeklyPlan: cleanWeeklyPlan(p.weeklyPlan),
+    weeklyBudget,
+    weeklyBudgetNote: String(p.weeklyBudgetNote || ''),
     source: PLAN_SOURCE,
   };
 }
@@ -37,6 +73,29 @@ export function toStoredPlan(raw, competition) {
 function savedPlans() {
   return (store.plans || []).filter((p) => p && p.source === PLAN_SOURCE &&
     (!String(p.id).startsWith('custom-') || (p.owner && p.owner === store.user?.username)));
+}
+
+function weeklyHTML(p) {
+  const weeks = Array.isArray(p.weeklyPlan) ? p.weeklyPlan : [];
+  if (!weeks.length) return '';
+  const budget = positiveNumber(p.weeklyBudget);
+  const budgetNote = String(p.weeklyBudgetNote || '').trim()
+    || (budget ? `每周预算 ${formatHours(budget)} 小时。` : '');
+  return `<section class="plan-block plan-week-block">
+    <h3>🗓️ 每周任务与可检查成果</h3>
+    ${budgetNote ? `<p class="plan-budget-note">${esc(budgetNote)}</p>` : ''}
+    <div class="plan-weeks">${weeks.map((week) => `<div class="plan-week">
+      <div class="plan-week-head">
+        <span class="plan-week-num">第 ${esc(String(week.week))} 周</span>
+        ${week.focus ? `<span class="plan-week-focus">${esc(week.focus)}</span>` : ''}
+        <span class="plan-week-total">本周合计 ${esc(formatHours(week.totalHours))} 小时</span>
+      </div>
+      <ul class="plan-week-tasks">${(week.tasks || []).map((task) => `<li>
+        <div class="plan-task-name">${esc(task.task)}</div>
+        <div class="plan-task-meta">预计用时 ${esc(formatHours(task.hours))} 小时 · 可检查成果：${esc(task.outcome)}</div>
+      </li>`).join('')}</ul>
+    </div>`).join('')}</div>
+  </section>`;
 }
 
 function detailHTML(p) {
@@ -60,6 +119,7 @@ function detailHTML(p) {
     <h3>② 需准备的内容与大致时间</h3>
     <p class="plan-text">${esc(p.timePlan)}</p>
   </section>
+  ${weeklyHTML(p)}
   <section class="plan-block">
     <h3>③ 备赛学习建议 + 参赛经验</h3>
     <ul class="plan-steps">${learning.map((s) => `<li>${esc(s)}</li>`).join('')}</ul>
@@ -97,6 +157,17 @@ function htmlText(value) {
   return esc(String(value ?? '')).replace(/\r?\n/g, '<br>');
 }
 
+function weeklyExportHTML(p) {
+  const weeks = cleanWeeklyPlan(p.weeklyPlan);
+  if (!weeks.length) return '';
+  const budget = positiveNumber(p.weeklyBudget);
+  const budgetNote = String(p.weeklyBudgetNote || '').trim()
+    || (budget ? `每周预算 ${formatHours(budget)} 小时。` : '');
+  return `<h2>每周任务与可检查成果</h2>${budgetNote ? `<p>${htmlText(budgetNote)}</p>` : ''}${weeks.map((week) => `<h3>第 ${esc(String(week.week))} 周${week.focus ? ' · ' + esc(week.focus) : ''}</h3>
+<ul>${week.tasks.map((task) => `<li>${htmlText(task.task)}（预计 ${esc(formatHours(task.hours))} 小时）<br>可检查成果：${htmlText(task.outcome)}</li>`).join('')}</ul>
+<p>本周合计：${esc(formatHours(week.totalHours))} 小时</p>`).join('')}`;
+}
+
 function exportHTML(p) {
   const process = Array.isArray(p.process) ? p.process : [];
   const learning = Array.isArray(p.learning) ? p.learning : [];
@@ -105,9 +176,10 @@ function exportHTML(p) {
     ['需准备的内容与大致时间', `<p>${htmlText(p.timePlan)}</p>`],
     ['备赛学习建议 + 参赛经验', `<ul>${learning.map((s) => `<li>${htmlText(s)}</li>`).join('')}</ul><p>${htmlText(p.experience)}</p>`],
   ].map(([title, content]) => `<h2>${title}</h2><div>${content}</div>`).join('');
+  const weekly = weeklyExportHTML(p);
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(p.name)} · 备赛规划</title>
 <style>body{font-family:system-ui,-apple-system,sans-serif;max-width:720px;margin:40px auto;padding:0 20px;color:#1f2937;line-height:1.85}h1{font-size:26px}h2{font-size:17px;margin-top:30px;color:#4f5be8}div{font-size:15px}</style></head>
-<body><h1>${esc(p.name)}</h1>${body}</body></html>`;
+<body><h1>${esc(p.name)}</h1>${body}${weekly}</body></html>`;
 }
 
 export default function plan(ctx = {}) {

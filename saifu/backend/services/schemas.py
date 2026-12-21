@@ -138,11 +138,36 @@ class ProfileInput(BaseModel):
 
 
 class PlanInput(BaseModel):
-    """生成竞赛规划的请求体：兼容仅提交 competitionId 的旧客户端。"""
+    """生成竞赛规划的请求体：兼容仅提交 competitionId 的旧客户端。
+
+    旧客户端只传 education_level / time_commitment；新客户端补充画像表单
+    实际采集的专业、技能、目标、兴趣、追问，以及早期画像可能保存的获奖/项目。
+    """
 
     competitionId: str | int
     education_level: Optional[str] = ""
     time_commitment: Optional[str] = ""
+    major: Optional[str] = ""
+    grade: Optional[str] = ""
+    skills: Optional[list[str]] = Field(default_factory=list)
+    goals: Optional[list[str]] = Field(
+        default_factory=list, validation_alias=AliasChoices("goal", "goals")
+    )
+    interests: Optional[list[str]] = Field(
+        default_factory=list, validation_alias=AliasChoices("interest", "interests")
+    )
+    followups: Optional[dict] = Field(default_factory=dict)
+    customSkills: Optional[list[str]] = Field(default_factory=list)
+    past_highest_award: Optional[str] = ""
+    representative_projects: Optional[list[str]] = Field(default_factory=list)
+    experience: Optional[str] = ""
+    competition_experience: Optional[str] = ""
+    weekly_hours: Optional[str] = ""
+
+    @field_validator("skills", "goals", "interests", "customSkills", "representative_projects", mode="before")
+    @classmethod
+    def _coerce_plan_list(cls, value: Any) -> Any:
+        return _normalize_goal_values(value)
 
 
 class ImportResearchInput(BaseModel):

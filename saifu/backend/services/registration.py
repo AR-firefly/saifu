@@ -70,7 +70,9 @@ def group_matches(items):
 
 
 if __name__ == "__main__":
-    # 更新通知后运行 python backend/services/registration.py，同步前端离线数据。
+    # 兼容旧入口；正式维护请用 python backend/scripts/sync_competition_data.py generate。
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from services.competition_data import render_registration_js
     (BACKEND.parent / "js/data/registration.js").write_text(
-        "// 由 backend/services/registration.py 生成\nexport const WINDOWS = " +
-        json.dumps(WINDOWS, ensure_ascii=False, indent=2) + ";\n", encoding="utf8")
+        render_registration_js(WINDOWS), encoding="utf8")

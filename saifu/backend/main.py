@@ -706,7 +706,8 @@ async def create_plan(body: PlanInput, request: Request):
     call_ctx_type.set("plan")
     call_ctx_admin.set(_is_admin_request(request))
     try:
-        plan = await asyncio.to_thread(generate_plan, competition, body.education_level, body.time_commitment)
+        profile = body.model_dump(exclude={"competitionId"})
+        plan = await asyncio.to_thread(generate_plan, competition, profile=profile)
     except PlanGenerationError as exc:
         raise HTTPException(status_code=502, detail=str(exc) or "规划生成失败，请稍后重试")
     return {

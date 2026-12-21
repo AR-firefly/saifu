@@ -17,7 +17,7 @@ import { openCompetitionPlan } from '../components/customCompetitions.js';
 function sectionHTML(title, list) {
   return `<div class="match-section">
     <h2 class="match-section-title">${title} <span class="match-count">${list.length} 项</span></h2>
-    <div class="comp-grid">${list.map((c) => competitionCard(c, { score: c.score })).join('')}</div>
+    <div class="comp-grid">${list.map((c) => competitionCard(c, { score: c.score, showWhy: true })).join('')}</div>
   </div>`;
 }
 
@@ -60,6 +60,17 @@ export function toResultCard(item = {}) {
     fee: firstFilled(item.fee, item.fee_amount, local?.fee) || '费用待确认',
     form: firstFilled(item.form, item.registration_form, item.participation_type, local?.form) || '形式待确认',
   };
+}
+
+function profileSummaryText(profile = {}) {
+  const p = profile || {};
+  const parts = [p.school, p.major, p.education_level, p.grade, p.time_commitment]
+    .map((value) => String(value || '').trim()).filter(Boolean);
+  const skills = Array.isArray(p.skills) ? p.skills : (p.skills ? [p.skills] : []);
+  if (skills.length) parts.push('技能：' + skills.join('、'));
+  const goals = Array.isArray(p.goals) ? p.goals : (p.goals ? [p.goals] : []);
+  if (goals.length) parts.push('目标：' + goals.join('、'));
+  return parts.join(' · ');
 }
 
 export default function matchResult(ctx = {}) {
@@ -123,6 +134,7 @@ export default function matchResult(ctx = {}) {
       const profileSummary = root.querySelector('#matchProfileSummary');
       let snapshot = profile;
       let stageCount = 0;
+      profileSummary.textContent = profileSummaryText(snapshot);
       root.querySelector('#backgroundMatch').addEventListener('click', () => {
         toast('调研会在后台继续，可从「我的匹配」返回');
         go('/matches');
@@ -131,7 +143,7 @@ export default function matchResult(ctx = {}) {
       function showProgress(task) {
         if (task.profile) {
           snapshot = task.profile;
-          profileSummary.textContent = [snapshot.school, snapshot.major, snapshot.education_level, snapshot.grade, snapshot.time_commitment].filter(Boolean).join(' · ');
+          profileSummary.textContent = profileSummaryText(snapshot);
         }
         if (task.status !== 'queued' && task.status !== 'processing') return;
         const stages = task.progress || [];
