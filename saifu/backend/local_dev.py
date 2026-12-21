@@ -21,7 +21,10 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--host", default="127.0.0.1")
 parser.add_argument("--port", type=int, default=8031)
 parser.add_argument("--demo", action="store_true", help="快速演示模式：跳过联网与 LLM")
+parser.add_argument("--unlimited-demo", action="store_true", help="本机演示时暂停免费次数计数")
 args = parser.parse_args()
+if args.unlimited_demo and (not args.demo or args.host != "127.0.0.1"):
+    parser.error("--unlimited-demo 仅适用于 127.0.0.1 上的 --demo")
 
 if args.demo:
     os.environ["SAIFU_DEMO_MODE"] = "1"
@@ -29,6 +32,9 @@ if args.demo:
 from dotenv import load_dotenv  # noqa: E402
 
 load_dotenv(BACKEND_DIR / ".env", override=not args.demo)
+
+if args.unlimited_demo:
+    os.environ["SAIFU_FREE_QUOTA_ENABLED"] = "false"
 
 sys.path.insert(0, str(BACKEND_DIR))
 os.chdir(BACKEND_DIR)

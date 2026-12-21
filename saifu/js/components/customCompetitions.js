@@ -1,5 +1,6 @@
 import { del, get, post, put } from '../api/client.js';
 import { STATUS, registrationInfo, registrationStatus } from './registration.js';
+import { savePlan } from '../api/savedPlans.js';
 import { generatePlan } from '../api/plan.js';
 import { toStoredPlan } from '../pages/plan.js';
 import { store } from '../store.js';
@@ -315,9 +316,9 @@ export async function openCompetitionPlan(item, button, isPrivate = false) {
     const response = await generatePlan(item.id);
     if (store.token !== token || !button.isConnected) return;
     if (!response.ok || !response.data?.plan) { toast(response.error || '规划生成失败', 'err'); return; }
-    store.addPlan({...toStoredPlan(response.data.plan, item), owner: store.user?.username});
+    await savePlan({...toStoredPlan(response.data.plan, item), owner: store.user?.username});
     go('/plans/' + item.id);
-  } finally {
+  } catch (err) { toast(err.message, 'err'); } finally {
     planning.delete(item.id);
     button.disabled = false;
     button.textContent = originalLabel;

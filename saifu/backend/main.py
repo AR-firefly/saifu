@@ -26,7 +26,7 @@ from services.ics_export import competitions_to_events, build_ics
 from services.registration import GROUPS, annotate
 from services.eligibility import with_education
 from services.planning import PlanGenerationError, generate_plan, get_competition
-from services import custom_competitions, match_history, messages
+from services import account_plans as plan_storage, custom_competitions, match_history, messages
 from services.schemas import ImportResearchInput, PlanInput, ProfileInput, TargetResearchInput
 from storage import get_storage
 
@@ -60,6 +60,7 @@ match_semaphore = asyncio.Semaphore(5)
 
 ADMIN_TOKEN_TTL_SECONDS = int(os.environ.get("ADMIN_TOKEN_TTL_SECONDS", "86400"))
 ADMIN_COOKIE_NAME = "saifu_admin_token"
+FREE_QUOTA_ENABLED = os.getenv("SAIFU_FREE_QUOTA_ENABLED", "false").strip().lower() in {"1", "true", "yes", "on"}
 FREE_LIMIT_PER_CLIENT = int(os.environ.get("SAIFU_FREE_LIMIT_PER_CLIENT", "3"))
 ADMIN_LOGIN_MAX_ATTEMPTS = int(os.environ.get("ADMIN_LOGIN_MAX_ATTEMPTS", "5"))
 ADMIN_LOGIN_WINDOW_SECONDS = int(os.environ.get("ADMIN_LOGIN_WINDOW_SECONDS", "600"))
@@ -119,8 +120,8 @@ def _has_user_llm_key(payload: dict | None) -> bool:
 
 
 def _require_server_key_quota(request: Request, payload: dict | None):
-    """限制未登录、未自带 Key 的请求，避免绕过前端直接消耗服务器预算。"""
-    if _is_admin_request(request) or _has_user_llm_key(payload):
+    """启用免费次数限制时，按客户端地址统计使用服务端 Key 的请求。"""
+    if not FREE_QUOTA_ENABLED or _is_admin_request(request) or _has_user_llm_key(payload):
         return
     key = _client_usage_key(request)
     allowed, _used = _storage.increment_quota(key, FREE_LIMIT_PER_CLIENT)
@@ -354,6 +355,25 @@ async def saved_match(task_id: uuid.UUID, request: Request):
     if record is None:
         raise HTTPException(404, "没有找到这次匹配记录")
     return {"success": True, **record}
+
+
+@app.get("/api/matches/{task_id}/stream")
+async def saved_match_stream(task_id: uuid.UUID, request: Request):
+    import json
+    owner = await match_history.match_owner(request)
+    async def events():
+        previous = None
+        for _ in range(300):
+            record = await _history_call(match_history.get, owner, str(task_id))
+            data = record or {"status": "not_found"}
+            if data != previous:
+                yield "data: " + json.dumps(data, ensure_ascii=False) + "\n\n"
+                previous = data
+            if data["status"] not in ("queued", "processing"):
+                return
+            await asyncio.sleep(2)
+    return StreamingResponse(events(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
 async def _run_match(task_id: str, profile_dict: dict, is_admin: bool = False, history=None):
@@ -718,6 +738,47 @@ async def create_plan(body: PlanInput, request: Request):
             **plan,
         },
     }
+
+
+class SavedPlan(BaseModel):
+    name: str
+    process: list[str]
+    timePlan: str
+    learning: list[str]
+    experience: str
+    weeklyPlan: list[dict] = []
+    weeklyBudget: float | None = None
+    weeklyBudgetNote: str = ""
+    source: str = "api"
+    owner: str | None = None
+
+
+async def _plan_collection(request):
+    if not request.headers.get("authorization"):
+        raise HTTPException(401, "请先登录")
+    return await match_history.match_owner(request)
+
+
+@app.get("/api/plans")
+async def account_plans(request: Request):
+    collection = await _plan_collection(request)
+    items = await _custom_call(plan_storage.list_records, collection, unavailable="规划读取失败，请重试")
+    return {"success": True, "items": items}
+
+
+@app.put("/api/plans/{plan_id}")
+async def save_account_plan(plan_id: str, body: SavedPlan, request: Request, only_if_missing: bool = False):
+    collection = await _plan_collection(request)
+    record = {**body.model_dump(), "id": plan_id, "source": "api", "created_at": time.time()}
+    await _custom_call(plan_storage.save, collection, record, only_if_missing, unavailable="规划保存失败，请重试")
+    return {"success": True, "plan": record}
+
+
+@app.delete("/api/plans/{plan_id}")
+async def delete_account_plan(plan_id: str, request: Request):
+    collection = await _plan_collection(request)
+    await _custom_call(plan_storage.delete, collection, plan_id, unavailable="规划删除失败，请重试")
+    return {"success": True}
 
 
 async def _competition_owner(request):
