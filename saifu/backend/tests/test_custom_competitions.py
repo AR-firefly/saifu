@@ -70,8 +70,8 @@ def test_private_competitions_and_submissions_are_separate(tmp_path, monkeypatch
     monkeypatch.delenv('SAIFU_DEMO_MODE')
     monkeypatch.setattr(engine, 'search_competitions', lambda queries: [])
     match = engine.match_competitions({'major': '设计', 'skills': '设计报告'})
-    assert any(result['_kb_id'] == public_item['id'] for result in match['open'])
-    assert not any(result['_kb_id'] in {item['id'], submitted_private['id']} for result in match['open'])
+    assert any(result['_kb_id'] == public_item['id'] for result in match['pending'])
+    assert not any(result['_kb_id'] in {item['id'], submitted_private['id']} for result in match['pending'])
     assert client.post(publish, headers=admin, json=edited).status_code == 409
     original = client.get(api, headers=alice).json()["items"][0]
     assert original["name"] == "公开设计赛" and original["public_id"] == public_item["id"]

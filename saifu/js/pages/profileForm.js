@@ -1,7 +1,7 @@
 /**
  * pages/profileForm.js — P3 画像表单
  *
- * 6 字段 + 学校模糊搜索 + 动态追问（按技能方向推测细分字段）+ 自定义技能（其他）+ 必填校验。
+ * 在读层次和时间偏好 + 学校模糊搜索 + 动态追问（按技能方向推测细分字段）+ 自定义技能（其他）+ 必填校验。
  * 「动态追问」：选了某个技能方向，就推测你可能需要补充的细分信息并展示对应追问，
  * 没选的技能不会出现追问——既保证字段可选，又不会一次铺开一堆字段。
  */
@@ -13,7 +13,16 @@ import { SCHOOLS } from '../data/schools.js';
 import { get, put } from '../api/client.js';
 import { submitMatch } from '../api/match.js';
 
-const GRADES = ['大一', '大二', '大三', '大四', '研一', '研二', '研三'];
+const LEVELS = ['专科（高职）', '本科', '硕士', '博士'];
+const HOURS = ['少于 5 小时', '5–10 小时', '超过 10 小时', '暂不确定'];
+function gradeChips(level, grade = '') {
+  let choices = ['大一', '大二', '大三', '大四'];
+  if (level === '专科（高职）') choices = ['大一', '大二', '大三'];
+  if (level === '硕士' || (!level && grade.startsWith('研'))) choices = ['研一', '研二', '研三'];
+  if (level === '博士' || (!level && grade.startsWith('博'))) choices = ['博一', '博二', '博三'];
+  const selected = grade && !choices.includes(grade) ? '其他' : grade;
+  return chipGroup('grade', [...choices, '其他'], [selected], true);
+}
 const SKILLS = [
   '编程开发', '算法竞赛', '人工智能 / 大模型', '数据分析',
   'UI / 视觉设计', '文案写作', '视频 / 剪辑', '硬件 / 嵌入式',
@@ -64,6 +73,9 @@ let activeAction = ''; // store.setProfile 会同步重渲染，操作状态要�
 
 export default function profileForm() {
   const p = store.profile || {};
+  const legacy = Boolean(p.school && p.major && p.grade && !Object.hasOwn(p, 'education_level'));
+  const level = p.education_level === '专科' ? LEVELS[0] : p.education_level;
+  const hourOptions = [...new Set([...HOURS, p.time_commitment].filter(Boolean))];
 
   return {
     title: '填写画像',
@@ -71,7 +83,7 @@ export default function profileForm() {
     html: `<div class="page">
   <div class="page-head">
     <h1>填写画像</h1>
-    <p>6 个字段，1 分钟填完。选技能方向后，会自动推测并追问几个细分问题，帮你把画像补得更准。</p>
+    <p>填写当前就读信息，选择技能方向后可补充具体经验。</p>
   </div>
 
   <div class="progress-wrap">
@@ -114,9 +126,15 @@ export default function profileForm() {
           <input class="input" id="majorInput" placeholder="如：软件工程 / 视觉传达设计 / 临床医学" autocomplete="off" value="${esc(p.major || '')}">
           <p class="err-tip">请填写专业</p>
         </div>
+        <div class="form-group" data-field="education_level">
+          <label class="form-label">当前在读层次 ${legacy ? '（可补填）' : '<i class="req">*</i>'}</label>
+          ${chipGroup('education_level', LEVELS, [level], true)}
+          <p class="form-hint">按当前学籍选择，方便筛选参赛组别。专升本在读请选择本科。</p>
+          <p class="err-tip">请选择当前在读层次</p>
+        </div>
         <div class="form-group" data-field="grade">
           <label class="form-label">年级 <i class="req">*</i></label>
-          ${chipGroup('grade', GRADES, [p.grade], true)}
+          ${gradeChips(level, p.grade || '')}
           <p class="err-tip">请选择年级</p>
         </div>
       </div>
@@ -130,6 +148,11 @@ export default function profileForm() {
         <span class="section-arrow">▼</span>
       </div>
       <div class="section-body">
+        <div class="form-group">
+          <label class="form-label">每周可投入时间</label>
+          ${chipGroup('time_commitment', hourOptions, [p.time_commitment], true)}
+          <p class="form-hint">用于安排每周备赛任务。再次点击可取消。</p>
+        </div>
         <div class="form-group">
           <label class="form-label">核心技能 / 方向（多选）</label>
           <div class="chip-select" data-group="skills">
@@ -172,7 +195,9 @@ export default function profileForm() {
       const schoolGroup = form.querySelector('[data-field="school"]');
       const majorInput = root.querySelector('#majorInput');
       const majorGroup = form.querySelector('[data-field="major"]');
+      const levelGroup = form.querySelector('[data-field="education_level"]');
       const gradeGroup = form.querySelector('[data-field="grade"]');
+      let otherGrade = selectedOfOtherGrade(p.grade);
       const followupsBox = root.querySelector('#followups');
       const customSkillsBox = root.querySelector('#customSkills');
       const customSkillInput = root.querySelector('#customSkillInput');
@@ -214,10 +239,11 @@ export default function profileForm() {
       function updateProgress() {
         const filled = [
           schoolInput.value.trim(), majorInput.value.trim(), selectedOf('grade')[0],
+          selectedOf('education_level')[0], selectedOf('time_commitment')[0],
           (selectedOf('skills').length + customSkills.length),
           choicesWithOther('goals', goalOtherInput).length, choicesWithOther('interests', interestOtherInput).length,
         ].filter(Boolean).length;
-        const pct = Math.round((filled / 6) * 100);
+        const pct = Math.round((filled / 8) * 100);
         progressPercent.textContent = pct + '%';
         progressFill.style.width = pct + '%';
       }
@@ -347,8 +373,14 @@ export default function profileForm() {
         if (!group) return;
         const name = group.dataset.group;
         const isSingle = group.dataset.single === '1';
-        if (isSingle) { group.querySelectorAll('.chip-opt').forEach((b) => b.classList.remove('on')); btn.classList.add('on'); }
+        if (name === 'time_commitment' && btn.classList.contains('on')) btn.classList.remove('on');
+        else if (isSingle) { group.querySelectorAll('.chip-opt').forEach((b) => b.classList.remove('on')); btn.classList.add('on'); }
         else { btn.classList.toggle('on'); }
+        if (name === 'education_level') {
+          const grade = currentGrade();
+          const prefix = { '硕士': '研', '博士': '博' }[btn.dataset.value] || '大';
+          refreshGrades(grade.startsWith(prefix) && !(btn.dataset.value === '专科（高职）' && grade === '大四') ? grade : '');
+        }
         if (name === 'grade') gradeGroup.classList.remove('err');
         if (name === 'skills') {
           for (const [skill, answers] of collectFollowups()) followupDraft.set(skill, answers);
@@ -356,6 +388,24 @@ export default function profileForm() {
         }
         updateProgress();
       });
+
+      function selectedOfOtherGrade(grade) {
+        // 旧画像中的大五等年级统一显示为其他，保留原值供再次保存。
+        return gradeGroup.querySelector('.on')?.dataset.value === '其他' ? grade : '其他';
+      }
+
+      function currentGrade() {
+        const selected = selectedOf('grade')[0] || '';
+        return selected === '其他' ? otherGrade : selected;
+      }
+
+      function refreshGrades(grade = '') {
+        grade = grade || '';
+        gradeGroup.querySelector('.chip-select').outerHTML = gradeChips(selectedOf('education_level')[0], grade);
+        otherGrade = selectedOfOtherGrade(grade);
+        levelGroup.classList.remove('err');
+        gradeGroup.classList.remove('err');
+      }
 
       // ── 清空 / 恢复草稿 ──
       root.querySelector('#clearBtn').addEventListener('click', () => {
@@ -366,6 +416,7 @@ export default function profileForm() {
         setOtherExpanded(customSkillInput.parentElement, false);
         restoreOther(goalOtherInput, [], GOALS);
         restoreOther(interestOtherInput, [], INTERESTS);
+        refreshGrades();
         followupDraft.clear();
         renderCustom();
         renderFollowups();
@@ -378,7 +429,9 @@ export default function profileForm() {
         if (!d) { toast('还没有可恢复的草稿', 'err'); return; }
         schoolInput.value = d.school || '';
         majorInput.value = d.major || '';
-        setChips('grade', [d.grade]);
+        setChips('education_level', [d.education_level === '专科' ? LEVELS[0] : d.education_level]);
+        setChips('time_commitment', [d.time_commitment]);
+        refreshGrades(d.grade);
         setChips('skills', d.skills || []);
         setChips('goals', d.goals || []);
         setChips('interests', d.interests || []);
@@ -408,7 +461,9 @@ export default function profileForm() {
         if (activeAction) return;
         const school = schoolInput.value.trim();
         const major = majorInput.value.trim();
-        const grade = selectedOf('grade')[0] || '';
+        const education_level = selectedOf('education_level')[0] || '';
+        const time_commitment = selectedOf('time_commitment')[0] || '';
+        const grade = currentGrade();
         const skills = [...new Set([...selectedOf('skills'), ...customSkills])];
         const goals = choicesWithOther('goals', goalOtherInput);
         const interests = choicesWithOther('interests', interestOtherInput);
@@ -417,14 +472,16 @@ export default function profileForm() {
         schoolGroup.classList.toggle('err', startResearch && !school);
         majorGroup.classList.toggle('err', startResearch && !major);
         gradeGroup.classList.toggle('err', startResearch && !grade);
-        if (startResearch && (!school || !major || !grade)) {
-          toast('还有必填项没填（学校 / 专业 / 年级）', 'err');
+        const needsLevel = !legacy && !education_level;
+        levelGroup.classList.toggle('err', startResearch && needsLevel);
+        if (startResearch && (!school || !major || !grade || needsLevel)) {
+          toast('请补充标红的必填项', 'err');
           const firstErr = form.querySelector('.form-group.err');
           if (firstErr) firstErr.scrollIntoView({ block: 'center', behavior: 'smooth' });
           return;
         }
 
-        const profileData = { school, major, grade, skills, goals, interests, customSkills, followups };
+        const profileData = { school, major, grade, ...(legacy && !education_level ? {} : { education_level }), time_commitment, skills, goals, interests, customSkills, followups };
         const token = store.token;
         const page = location.hash;
         activeAction = startResearch ? 'research' : 'save';

@@ -228,14 +228,16 @@ async function loadCompetitionSubmissions() {
       const hint = document.createElement('p');
       hint.textContent = '核实并补全可公开的信息。发布后，提交者的私有副本会收到更新提示。';
       form.append(hint);
-      const fields = {name: '竞赛名称', organizer: '主办单位', timing: '报名或举办时间', fee: '参赛费用',
+      const fields = {name: '竞赛名称', organizer: '主办单位', timing: '举办时间或往年参考', registration_start: '报名开始（选填，北京时间）',
+        registration_end: '已核验报名截止（北京时间）', notice_url: '官方报名通知（与报名截止时间一起填，未核验请全部留空）', fee: '参赛费用',
         form: '参赛形式', format: '赛制', work_type: '参赛类别', side_events: '其他赛道', url: '公开链接', requirements: '参赛要求'};
       for (const [key, title] of Object.entries(fields)) {
         const label = document.createElement('label');
         label.style.display = 'grid';
         const input = document.createElement(key === 'requirements' ? 'textarea' : 'input');
-        if (key === 'url') input.type = 'url';
-        input.maxLength = key === 'requirements' ? 1500 : key === 'url' ? 500 : 120;
+        if (key === 'url' || key === 'notice_url') input.type = 'url';
+        if (key.startsWith('registration_')) input.type = 'datetime-local';
+        input.maxLength = key === 'requirements' ? 1500 : key.endsWith('url') ? 500 : 120;
         input.required = key === 'name';
         input.name = key;
         input.value = item[key] || '';
@@ -316,6 +318,12 @@ async function loadCompetitionSubmissions() {
         if (button.disabled) return;
         const data = Object.fromEntries(new FormData(form));
         data.url = data.url.trim() || null;
+        const schedule = ['registration_start', 'registration_end', 'notice_url'];
+        for (const key of schedule) data[key] = data[key] || null;
+        if (schedule.some(key => data[key]) && (!data.registration_end || !data.notice_url || (data.registration_start && data.registration_start >= data.registration_end))) {
+          status.textContent = '请填写官方通知和截止时间，开始时间可选且须早于截止。未核验时三项留空。';
+          return;
+        }
         button.disabled = rejectButton.disabled = true;
         const inputs = form.querySelectorAll('input, textarea');
         inputs.forEach(input => { input.disabled = true; });

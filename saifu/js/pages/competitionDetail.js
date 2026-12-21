@@ -6,6 +6,7 @@
  *   点官网链接 → 跳外部；点返回 → 上一界面；点「规划」→ 生成规划并跳「我的竞赛规划」
  */
 
+import { registrationLabel, registrationInfo } from '../components/registration.js';
 import { byId } from '../api/competitions.js';
 import { esc } from '../components/competitionCard.js';
 import { toast } from '../components/toast.js';
@@ -16,11 +17,12 @@ import { privateCompetitionPage, publishedCompetitionPage } from '../components/
 const FIELDS = [
   { k: 'full_name', label: '🏛️ 全称' },
   { k: 'alt_name', label: '🏷️ 简称 / 别名' },
-  { k: 'timing', label: '📅 举办时间' },
+  { k: 'timing', label: '举办或往年时间参考' },
   { k: 'fee', label: '💰 费用' },
   { k: 'form', label: '👥 参赛形式' },
   { k: 'format', label: '🗂️ 赛制', wide: true },
   { k: 'work_type', label: '🧩 参赛类别', wide: true },
+  { k: 'education_label', label: '在读层次与组别' },
   { k: 'requirements', label: '📋 参赛要求', wide: true },
   { k: 'side_events', label: '🚩 其他赛道', wide: true },
 ];
@@ -45,7 +47,9 @@ export default function competitionDetail(ctx) {
   }
 
   const fields = FIELDS.map((f) => {
-    const v = String(c[f.k] || '').trim();
+    const v = f.k === 'education_label'
+      ? (c.education_label || '在读层次要求待核实') + ' · 以本届对应组别通知为准'
+      : String(c[f.k] || '').trim();
     return `<div class="detail-field${f.wide ? ' wide' : ''}">
       <div class="k">${f.label}</div>
       <div class="v${v ? '' : ' muted'}">${v ? esc(v) : '待补'}</div>
@@ -63,11 +67,12 @@ export default function competitionDetail(ctx) {
     <h1>${esc(c.name)}</h1>
     <div class="sub">
       ${c.alt_name ? `<span class="chip chip-brand">🏷️ ${esc(c.alt_name)}</span> ` : ''}
-      ${c.timing ? `<span class="chip">⏰ ${esc(c.timing)}</span> ` : ''}
+      <span class="chip">${esc(registrationLabel(c))}</span>
       ${url ? `<a class="chip" href="${esc(url)}" target="_blank" rel="noopener noreferrer">🌐 官网 ↗</a>` : ''}
     </div>
   </div>
 
+  ${registrationInfo(c, esc)}
   <div class="detail-fields">${fields}</div>
 
   <div style="display:flex;gap:10px;margin-top:22px;flex-wrap:wrap">

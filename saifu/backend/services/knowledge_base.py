@@ -6,6 +6,8 @@
 import json
 import os
 import re as _re
+from services.registration import annotate
+from services.eligibility import eligible, with_education, workload
 
 # ═══════════════════════════════════════════════════════════
 # 0. 加载 84 项 A 类竞赛数据
@@ -407,12 +409,7 @@ def enrich_with_facts(competition: dict) -> dict:
     # --- 时间规律补充 ---
     timing = facts.get("timing", "")
     if timing:
-        existing_dl = competition.get("deadline_reference", "")
-        if existing_dl and existing_dl not in ("未知", "无", ""):
-            competition["deadline_reference"] = f"{existing_dl} | 📌 {timing}"
-        else:
-            competition["deadline_reference"] = timing
-
+        competition["timing"] = timing
     # --- 费用补充 ---
     fee = facts.get("fee", "")
     if fee and not competition.get("fee_amount"):
@@ -466,10 +463,10 @@ def check_date_sanity(competition: dict, today_str: str) -> list[str]:
         return warnings
 
     if "蓝桥杯" in competition.get("name", ""):
-        if dl.startswith("2026-04") or dl.startswith("2026-05"):
+        if dl[5:7] in ("04", "05"):
             warnings.append("⚠️ 蓝桥杯省赛通常在4月，此截止日期可能是补报/国赛信息，请确认")
     if "数学建模" in competition.get("name", "") or "数模" in competition.get("name", ""):
-        if dl > "2026-10":
+        if dl[5:7] in ("11", "12"):
             warnings.append("⚠️ 国赛通常在9月举行，此日期可能不是国赛报名截止日，请到 mcm.edu.cn 确认")
 
     return warnings
@@ -510,7 +507,7 @@ _SYNONYM_MAP = {
     "电气": ["电子", "自动化", "控制"],
     "自动化": ["机器人", "智能制造", "控制"],
     "机械": ["机械创新", "机器人", "智能制造"],
-    "土木": ["建筑", "结构设计", "工程"],
+    "土木": ["建筑", "结构设计", "土木工程"],
     "建筑": ["土木", "结构设计"],
     "英语": ["外语", "翻译", "演讲"],
     "翻译": ["英语", "外语"],
@@ -520,6 +517,22 @@ _SYNONYM_MAP = {
     "材料": ["化工", "能源"],
     "数学": ["数学建模", "统计", "力学"],
     "统计": ["数学", "数据分析", "数学建模"],
+    "会计": ["财会", "财务", "会计", "审计", "税务", "税收", "企业经营"],
+    "金融": ["金融科技", "金融", "数智金融", "经济学"],
+    "审计": ["审计", "财会", "风险管控"], "医学": ["医学", "临床", "医疗"],
+    "中文": ["诵读", "诵写", "文学", "汉语", "语言文字"],
+    "编程": ["软件开发", "软件设计", "程序设计", "编程", "代码"],
+    "算法": ["程序设计", "算法设计", "算法", "icpc"],
+    "python": ["编程", "程序设计", "算法设计", "数据分析", "软件开发"],
+    "java": ["编程", "程序设计", "软件开发"], "c++": ["程序设计", "算法设计"],
+    "excel": ["统计建模", "数据分析", "财务"],
+    "数据分析": ["统计建模", "市场调查与分析", "数据挖掘", "数学建模"],
+    "硬件": ["嵌入式", "芯片", "电子设计", "电路"],
+    "ui": ["交互设计", "界面设计", "视觉传达", "平面设计"],
+    "设计": ["艺术设计", "视觉传达", "数字媒体", "平面设计", "工业设计"],
+    "文案写作": ["文案", "广告艺术", "写作"], "剪辑": ["短视频", "影视", "动画"],
+    "商业": ["创业", "企业经营", "市场调查", "商业策划"],
+    "科研": ["学术论文", "科学研究", "实验设计"],
 }
 
 
@@ -529,13 +542,6 @@ def _char_bigrams(text: str) -> set:
     if len(text) < 2:
         return {text} if text else set()
     return {text[i:i + 2] for i in range(len(text) - 1)}
-
-
-def _terms_bigrams(terms) -> set:
-    s = set()
-    for t in terms:
-        s |= _char_bigrams(t)
-    return s
 
 
 def _overlap(a: set, b: set) -> float:
@@ -553,113 +559,131 @@ def _expand_terms(keywords: set) -> set:
     return out
 
 
-def _score_entry_v2(entry: dict, query_bigrams: set, terms: set) -> tuple[float, int]:
-    """按字段加权计算 bigram 重叠分。name 命中权重最高，requirements 最低。"""
-    fields = [
-        ("name", 5),
-        ("alt_name", 4),
-        ("work_type", 2),
-        ("requirements", 1),
-        ("format", 1),
-    ]
-    total = 0.0
-    name_text = str(entry.get("name", "") or "").lower()
-    name_hits = 0
-    for field, weight in fields:
-        text = str(entry.get(field, "") or "")
-        bg = _char_bigrams(text)
-        if not bg:
-            continue
-        total += weight * _overlap(query_bigrams, bg) * 100
-    # 名称命中计数（供 match_reason 使用）
-    for t in terms:
-        if t and t in name_text:
-            name_hits += 1
-    return total, name_hits
+# 画像中的正式专业名、简称和前端选项共享方向词。只做单层扩展，避免相关词无限传播。
+_DIRECTIONS = {
+    "会计学": "会计", "财务管理": "会计", "审计学": "审计", "金融学": "金融",
+    "数字媒体技术": "数媒", "数字媒体艺术": "数媒", "数字媒体": "数媒",
+    "视觉传达设计": "视传", "视觉传达": "视传", "视觉设计": "视传",
+    "计算机科学与技术": "计算机", "计科": "计算机", "软件工程": "软工",
+    "数学与应用数学": "数学", "应用数学": "数学", "统计学": "统计",
+    "电子信息工程": "电子", "电子信息科学与技术": "电子",
+    "机械工程": "机械", "机械设计制造及其自动化": "机械",
+    "电气工程及其自动化": "电气", "土木工程": "土木", "临床医学": "医学",
+    "汉语言文学": "中文", "生物科学": "生物", "化学工程与工艺": "化工",
+    "算法竞赛": "算法", "编程开发": "编程", "人工智能": "ai",
+}
+
+# 近义专业名比相关领域更可靠。通用技能只提供辅助证据。
+_CORE_TERMS = {
+    "会计": ("会计", "财会", "财务"), "医学": ("临床", "医学"),
+    "数媒": ("数字媒体", "数字艺术"), "视传": ("视觉传达", "平面设计", "广告艺术"),
+    "计算机": ("计算机",), "软工": ("软件",), "电子": ("电子信息", "电子设计", "电路"),
+    "数学": ("数学建模",), "金融": ("金融",), "机械": ("机械",),
+    "中文": ("诵读", "诵写", "汉语"), "统计": ("统计",), "ai": ("人工智能",),
+    "编程": ("编程", "程序设计", "软件开发"), "算法": ("算法", "程序设计"),
+}
+
+_GOAL_TERMS = {
+    "求职直通": ["实习", "招聘", "直通", "offer"], "企业实习": ["实习", "企业命题"],
+    "拿奖金": ["奖金"], "丰富简历": ["作品集", "项目实践"],
+    "能力锻炼": ["实训", "实践", "实战"], "保研加分": ["推免", "保研", "综测"],
+}
+# 泛词不能独立触发推荐。保留“设计”这类选项对应的具体方向。
+_GENERIC = {"竞赛", "比赛", "大赛", "技术", "工程", "设计", "实践", "项目", "产品", "答辩", "控制", "管理",
+            "大学生", "不限", "没有", "其他", "参加过", "没参加过", "没怎么用过", "未填写"}
 
 
-def _extract_profile_keywords(profile: dict) -> set[str]:
-    """从学生画像提取有意义的搜索关键词（已分词、小写）。"""
-    keywords: set[str] = set()
-
-    for field in ["major", "interests", "skills", "other_skills"]:
-        text = str(profile.get(field, "")).strip()
-        if text:
-            for word in _re.split(r'[,，、\s/()（）]+', text):
-                word = word.strip().lower()
-                if len(word) >= 2:
-                    keywords.add(word)
-
-    for d in profile.get("tech_directions", []) or []:
-        d = str(d).strip().lower()
-        if len(d) >= 2:
-            keywords.add(d)
-
-    for g in profile.get("goals", []) or []:
-        g = str(g).strip()
-        # 目标 → 扩展关键词
-        goal_words = {
-            "保研加分": ["保研", "综测", "加分"],
-            "求职直通": ["企业", "offer", "直通", "实习"],
-            "能力锻炼": ["实践", "实训", "项目"],
-            "拿奖": ["获奖", "获奖率"],
-        }
-        keywords.update(goal_words.get(g, [g]))
-
-    # 移除太短或太泛的词
-    stop_words = {"的", "了", "是", "在", "和", "与", "或", "我", "你", "他", "她",
-                  "有", "不", "都", "要", "也", "就", "能", "会", "可以", "这个",
-                  "那个", "一个", "什么", "怎么", "哪些", "他们", "我们"}
-    keywords -= stop_words
-
-    return keywords
+def _tokens(value):
+    values = value if isinstance(value, (list, tuple)) else [value]
+    for part in values:
+        for word in _re.split(r"[,，、;；\s/()（）]+", str(part or "").casefold()):
+            if len(word) >= 2 and _re.search(r"[a-z\u4e00-\u9fff]", word):
+                yield word
 
 
-def _evaluate_grade_time(profile: dict) -> str:
-    """根据学生画像动态评估年级/时间合适度（知识库匹配用）。"""
-    grade = (profile.get("grade") or "").strip()
-    time = (profile.get("time_commitment") or "").strip()
-    months = (profile.get("available_months") or "").strip()
+def _terms(*values):
+    """完整输入优先，展开词降权。相同证据不随重复勾选而累加。"""
+    weights = {}
+    for value in values:
+        for word in _tokens(value):
+            direction = _DIRECTIONS.get(word, word)
+            for term in _expand_terms({direction}):
+                if term not in _GENERIC:
+                    weights[term] = max(weights.get(term, 0), .80)
+            for term in _CORE_TERMS.get(direction, ()):
+                weights[term] = max(weights.get(term, 0), .96)
+            if word not in _GENERIC:
+                weights[word] = 1.0
+    return weights
 
-    # 年级评估
-    grade_map = {
-        "大一": "大一可尝试，门槛较低适合积累经验",
-        "大二": "大二可参加，有专业基础正是好时机",
-        "大三": "大三有扎实基础，正是参赛黄金期",
-        "大四": "大四备赛经验丰富，时间可能紧张",
-        "研一": "研究生组别匹配，科研能力可发挥",
-        "研二": "研二科研能力强，适合高层次竞赛",
-        "研三": "研三经验丰富，注意毕业时间安排",
+
+def _profile_terms(profile):
+    followups = profile.get("followups") or {}
+    goals = set(_tokens(profile.get("goals") or profile.get("goal")))
+    return {
+        "专业": _terms(profile.get("major")),
+        "技能": _terms(profile.get("skills"), profile.get("other_skills"), profile.get("tools"),
+                     profile.get("tech_directions"), *followups.values()),
+        "兴趣": _terms(profile.get("interests") or profile.get("interest")),
+        "目标": {term: 1.0 for goal in goals for term in _GOAL_TERMS.get(goal, [goal])
+               if term not in _GENERIC},
     }
-    grade_text = grade_map.get(grade, "各年级均可参加")
-
-    # 时间评估
-    if "15" in time or "16" in time or "20" in time:
-        time_text = "时间充裕可长期备赛"
-    elif "10" in time or "11" in time or "12" in time:
-        time_text = "时间充足适合大多数竞赛"
-    elif "5" in time or "6" in time or "7" in time or "8" in time:
-        time_text = "时间适中可报1-2个竞赛"
-    elif time:
-        time_text = "时间偏紧可报短期冲刺型"
-    else:
-        time_text = "时间未填建议评估"
-
-    # 空闲月份
-    if months and months not in ("未填写", ""):
-        time_text += f"，{months}月有空可集中备赛"
-    else:
-        time_text += "，课余时间备赛即可"
-
-    return f"{grade_text};{time_text}"
 
 
-def _kb_entry_to_result(entry: dict, score: int, hit_count: int, profile: dict) -> dict:
+def _best_match(fields, terms):
+    best = (0, "", "")
+    for term, weight in terms.items():
+        for label, text, importance in fields:
+            if term not in text:
+                continue
+            if term.isascii() and not _re.search(r"(?<![a-z0-9])" + _re.escape(term) + r"(?![a-z0-9])", text):
+                continue
+            # 双字相似度仅在完整词已命中时微调，不能单独召回赛事。
+            specificity = _overlap(_char_bigrams(term), _char_bigrams(text)) if label == "名称" else 0
+            strength = weight * (importance + .08 * specificity)
+            best = max(best, (strength, term, label))
+    return best
+
+
+def _rank_entry(entry, terms, profile):
+    requirements = str(entry.get("requirements") or "")
+    if not eligible(requirements, profile):
+        return None
+    fields = [
+        ("名称", str(entry.get("name") or "").casefold(), .92),
+        ("别名", str(entry.get("alt_name") or "").casefold(), .88),
+        ("全称", str(entry.get("full_name") or "").casefold(), .85),
+        ("作品类别", str(entry.get("work_type") or "").casefold(), .81),
+        ("赛道", str(entry.get("side_events") or "").casefold(), .73),
+        ("参赛要求", requirements.casefold(), .67),
+        ("赛制", str(entry.get("format") or "").casefold(), .55),
+    ]
+    hits = {key: _best_match(fields, words) for key, words in terms.items()}
+    major, skill, interest = (hits[key][0] for key in ("专业", "技能", "兴趣"))
+    # 最强方向决定基础相关性，多个维度同时有证据再加分。目标只能调序。
+    strongest = max(major, .87 * skill, .76 * interest)
+    if strongest < .48:
+        return None
+    # 例如“计算机 / 技术”与计算机专业重复时，同一词只拿一次维度加分。
+    score = 35 + 32 * strongest
+    credited = set()
+    reasons = []
+    for key, points in (("专业", 12), ("技能", 11), ("兴趣", 6), ("目标", 4)):
+        strength, term, label = hits[key]
+        if not term or term in credited:
+            continue
+        credited.add(term)
+        score += points * strength
+        reasons.append(f"{key}匹配，{label}含「{term}」")
+    adjustment, note = workload(requirements + "。" + str(entry.get("format") or ""), profile.get("time_commitment"))
+    if note:
+        reasons.append(note)
+    return min(100, score + adjustment), "；".join(reasons)
+
+
+def _kb_entry_to_result(entry: dict, score: int, reason: str) -> dict:
     """将知识库条目转为匹配结果 dict（与 LLM 输出格式兼容）。"""
     name = entry.get("name", "")
-    fee = entry.get("fee", "")
-    form_val = entry.get("form", "")
-    is_team = "团队" in str(form_val)
     url = entry.get("url", "")
 
     # 描述：格式说明（截断到 300 字）+ 作品类型摘要
@@ -678,19 +702,15 @@ def _kb_entry_to_result(entry: dict, score: int, hit_count: int, profile: dict) 
     else:
         rec_idx = 2
 
-    grade_time_text = _evaluate_grade_time(profile)
-
     # ── 从 KB JSON 提取真实数据（不再硬编码"未知"）──
     timing = entry.get("timing", "")
     kb_fee = entry.get("fee", "")
     kb_form = entry.get("form", "")
     kb_note = entry.get("note", "")
-    kb_req = entry.get("requirements", "")
 
     # 参赛形式：个人/团队 + 人数/要求
     if kb_form:
-        is_team_val = "团队" in str(kb_form)
-        partic_type = "团队" if is_team_val else "个人"
+        partic_type = "团队" if "团队" in str(kb_form) else "个人"
         reg_form = kb_form  # 保留完整形式描述（如"团队(3人)"）
     else:
         partic_type = "个人"
@@ -704,10 +724,7 @@ def _kb_entry_to_result(entry: dict, score: int, hit_count: int, profile: dict) 
         "type": "competition",
         "name": name,
         "match_score": score,
-        "match_reason": (
-            f"专业匹配度:A类赛事关键词命中{hit_count}个;"
-            f"年级/时间合适度:{grade_time_text};兴趣/目标契合度:A类赛事优先推荐"
-        ),
+        "match_reason": reason,
         "cat": "🏫 学校/教育部类",
         "benefits": "",
         "pitfalls": "",
@@ -715,7 +732,9 @@ def _kb_entry_to_result(entry: dict, score: int, hit_count: int, profile: dict) 
         "registration_form": reg_form,
         "registration_url": url,
         "official_url": url,
-        "registration_deadline": timing,  # 使用 KB 中的 timing 字段（如"每年5-8月"）
+        "registration_deadline": "",
+        "timing": timing,
+        "registration": entry.get("registration"),
         "suitable_majors": "",
         "cross_school_allowed": True,
         "participation_type": partic_type,
@@ -725,54 +744,33 @@ def _kb_entry_to_result(entry: dict, score: int, hit_count: int, profile: dict) 
         "source_url": url,
         "source_type": "官方",
         "desc": desc,
-        "deadline_reference": timing,
-        "focus": "保研加分,拿奖率高",
+        "deadline_reference": "",
+        "focus": "",
         "_from_kb": True,
         "_kb_id": entry.get("id"),
+        "requirements": entry.get("requirements", ""),
     }
 
 
 def local_match_from_kb(profile: dict, top_n: int = 15, entries=None) -> list[dict]:
-    """从 84 项 A 类竞赛知识库中本地匹配（不联网，不用 LLM）。
-
-    v2 匹配策略（替代原来的「关键词子串包含」）：
-    1. 从学生画像提取关键词，并做同义词展开（视传→视觉传达设计 等）；
-    2. 对每个竞赛，把 name / alt_name / work_type / requirements / format 切成
-       双字 bigram，与查询词 bigram 做 Jaccard 重叠打分，按字段加权；
-    3. 重叠分 > 0 才入围，换算成 50~95 的 match_score 后排序返回。
-    """
-    keywords = _expand_terms(_extract_profile_keywords(profile))
-    if not keywords:
+    """内置和已发布赛事共用规则。按原始分排序，返回时才取整。"""
+    terms = _profile_terms(profile)
+    if top_n <= 0 or not any(terms[key] for key in ("专业", "技能", "兴趣")):
         return []
-
-    query_bigrams = _terms_bigrams(keywords)
-    if not query_bigrams:
-        return []
-
-    seen_ids: set = set()
-    scored: list[tuple[dict, int, int]] = []  # (entry, score, hit_count)
-
+    seen = set()
+    scored = []
     for entry in (COMPETITION_FACTS.values() if entries is None else entries):
-        cid = entry.get("id")
-        if cid in seen_ids:
+        key = entry.get("id") or entry.get("name")
+        if not key or key in seen:
             continue
-        seen_ids.add(cid)
-
-        overlap_score, name_hits = _score_entry_v2(entry, query_bigrams, keywords)
-        if overlap_score <= 0:
-            continue
-
-        # 加权分换算到 50~95（低分也保留，避免一刀切漏掉弱相关但可用的赛事）
-        score = min(50 + int(round(overlap_score)), 95)
-        scored.append((entry, score, name_hits + 1))
-
-    scored.sort(key=lambda x: x[1], reverse=True)
-
-    results = []
-    for entry, score, hits in scored[:top_n]:
-        results.append(_kb_entry_to_result(entry, score, hits, profile))
-
-    return results
+        seen.add(key)
+        rank = _rank_entry(entry, terms, profile)
+        if rank:
+            score, reason = rank
+            scored.append((score, entry, reason))
+    scored.sort(key=lambda row: (-row[0], row[1].get("name", "")))
+    return [annotate(with_education(_kb_entry_to_result(entry, round(score), reason)))
+            for score, entry, reason in scored[:top_n]]
 
 
 def get_kb_competition_list() -> str:

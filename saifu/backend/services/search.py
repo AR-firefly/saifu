@@ -2,6 +2,7 @@
 搜索模块 — 搜索查询词生成 + 多引擎搜索执行。
 v3: DuckDuckGo + Bing 双引擎，确保中国竞赛信息覆盖。
 """
+from services.registration import china_now
 import time
 import logging
 import httpx
@@ -52,54 +53,54 @@ CATEGORY_KEYWORDS = {
 # 每个方向的热门竞赛查询（4-5条，确保覆盖面但不泛滥）
 CATEGORY_QUERIES = {
     "人文社科": [
-        "全国大学生英语竞赛 2026 报名 官网",
-        "外研社 英语演讲 写作 阅读大赛 2026 报名",
-        "全国大学生广告艺术大赛 大广赛 2026 报名",
-        "全国大学生语言文字能力大赛 2026 报名",
-        "全国大学生 模拟法庭 辩论赛 2026 报名 site:edu.cn",
+        "全国大学生英语竞赛 {year} 报名 官网",
+        "外研社 英语演讲 写作 阅读大赛 {year} 报名",
+        "全国大学生广告艺术大赛 大广赛 {year} 报名",
+        "全国大学生语言文字能力大赛 {year} 报名",
+        "全国大学生 模拟法庭 辩论赛 {year} 报名 site:edu.cn",
     ],
     "理科": [
-        "全国大学生数学建模竞赛 2026 报名 官网",
-        "全国大学生数学竞赛 2026 报名 site:edu.cn",
-        "全国大学生物理实验竞赛 2026 报名",
-        "全国大学生化学实验竞赛 2026 报名",
-        "全国大学生生命科学竞赛 2026 报名",
+        "全国大学生数学建模竞赛 {year} 报名 官网",
+        "全国大学生数学竞赛 {year} 报名 site:edu.cn",
+        "全国大学生物理实验竞赛 {year} 报名",
+        "全国大学生化学实验竞赛 {year} 报名",
+        "全国大学生生命科学竞赛 {year} 报名",
     ],
     "工科": [
-        "蓝桥杯 全国软件大赛 2026 报名 官网",
-        "华为ICT大赛 2026 报名 官网",
-        "全国大学生电子设计竞赛 2026 报名",
-        "中国大学生计算机设计大赛 2026 报名",
-        "ACM ICPC 程序设计竞赛 2026 报名",
+        "蓝桥杯 全国软件大赛 {year} 报名 官网",
+        "华为ICT大赛 {year} 报名 官网",
+        "全国大学生电子设计竞赛 {year} 报名",
+        "中国大学生计算机设计大赛 {year} 报名",
+        "ACM ICPC 程序设计竞赛 {year} 报名",
     ],
     "商科": [
-        "欧莱雅 Brandstorm 商赛 2026 报名",
-        "宝洁 CEO挑战赛 商赛 2026 报名",
-        "全国大学生市场调查与分析大赛 2026 报名",
-        "三创赛 电子商务 创新创意创业 2026 报名",
-        "工行杯 金融科技大赛 2026 报名",
+        "欧莱雅 Brandstorm 商赛 {year} 报名",
+        "宝洁 CEO挑战赛 商赛 {year} 报名",
+        "全国大学生市场调查与分析大赛 {year} 报名",
+        "三创赛 电子商务 创新创意创业 {year} 报名",
+        "工行杯 金融科技大赛 {year} 报名",
     ],
     "艺术设计": [
-        "全国大学生广告艺术大赛 大广赛 2026 报名",
-        "全国高校数字艺术设计大赛 NCDA 2026 报名",
-        "中国大学生计算机设计大赛 数媒 设计类 2026 报名",
-        "MUSE设计奖 大学生 2026",
-        "中国大学生 动漫 游戏 创意设计 大赛 2026",
+        "全国大学生广告艺术大赛 大广赛 {year} 报名",
+        "全国高校数字艺术设计大赛 NCDA {year} 报名",
+        "中国大学生计算机设计大赛 数媒 设计类 {year} 报名",
+        "MUSE设计奖 大学生 {year}",
+        "中国大学生 动漫 游戏 创意设计 大赛 {year}",
     ],
     "医学": [
-        "全国大学生基础医学创新大赛 2026 报名",
-        "全国大学生临床技能竞赛 2026 报名",
-        "全国大学生生命科学竞赛 科学探究 2026 报名",
-        "全国大学生医学技术技能大赛 2026 报名",
+        "全国大学生基础医学创新大赛 {year} 报名",
+        "全国大学生临床技能竞赛 {year} 报名",
+        "全国大学生生命科学竞赛 科学探究 {year} 报名",
+        "全国大学生医学技术技能大赛 {year} 报名",
     ],
 }
 
 
 # 全方向通用竞赛（每个方向最多选3条，挑最适合的）
 UNIVERSAL_QUERIES_ALL = [
-    "挑战杯 大学生 课外学术 2026 报名 site:edu.cn",
-    "中国国际大学生创新大赛 互联网+ 2026 报名",
-    "大创 大学生创新创业训练计划 2026 申报 site:edu.cn",
+    "挑战杯 大学生 课外学术 {year} 报名 site:edu.cn",
+    "中国国际大学生创新大赛 互联网+ {year} 报名",
+    "大创 大学生创新创业训练计划 {year} 申报 site:edu.cn",
 ]
 
 
@@ -131,6 +132,8 @@ def generate_search_queries(profile: dict) -> list[str]:
     6. 通用排行榜/日历（2-3条）
     7. 年级/目标/企业赛等补充查询
     """
+    today = china_now().date()
+    year = today.year
     school = profile.get("school", "")
     major = profile.get("major", "")
     grade = profile.get("grade", "")
@@ -151,69 +154,75 @@ def generate_search_queries(profile: dict) -> list[str]:
     # ── 1. 按专业方向 → 对应竞赛精确搜索（4-5条）──
     category = classify_major(major)
     cat_queries = CATEGORY_QUERIES.get(category, [])
-    queries.extend(cat_queries)
+    queries.extend(q.format(year=year) for q in cat_queries)
 
     # ── 2. 通用竞赛（每条方向最多2条，避免噪音）──
     # 挑战杯适合所有方向；互联网+适合有创业意愿的
     if category in ["工科", "理科", "商科"]:
         # 这些方向更可能用到互联网+/大创
-        queries.append(UNIVERSAL_QUERIES_ALL[0])  # 挑战杯
-        queries.append(UNIVERSAL_QUERIES_ALL[1])  # 互联网+
+        queries.append(UNIVERSAL_QUERIES_ALL[0].format(year=year))  # 挑战杯
+        queries.append(UNIVERSAL_QUERIES_ALL[1].format(year=year))  # 互联网+
     elif category == "医学":
-        queries.append(UNIVERSAL_QUERIES_ALL[0])  # 挑战杯（有自然科学类）
-        queries.append(UNIVERSAL_QUERIES_ALL[2])  # 大创（可申报科研项目）
+        queries.append(UNIVERSAL_QUERIES_ALL[0].format(year=year))  # 挑战杯（有自然科学类）
+        queries.append(UNIVERSAL_QUERIES_ALL[2].format(year=year))  # 大创（可申报科研项目）
     else:
         # 人文/艺术/通用：只加挑战杯（有社科调研类）
-        queries.append(UNIVERSAL_QUERIES_ALL[0])  # 挑战杯
+        queries.append(UNIVERSAL_QUERIES_ALL[0].format(year=year))  # 挑战杯
 
     # ── 3. 专业名搜索（让搜索引擎自然召回相关竞赛）──
     if major:
         # 用专业名精确搜索
-        queries.append(f"{major} 大学生 可以参加的 竞赛 2026")
+        queries.append(f"{major} 大学生 可以参加的 竞赛 {year}")
         # 去掉学校限定，扩大搜索范围
-        queries.append(f"{major} 学科竞赛 推荐 2026")
+        queries.append(f"{major} 学科竞赛 推荐 {year}")
 
     # 如果被分类为"通用"但填了专业，补一条更宽泛的
     if category == "通用" and major:
-        queries.append(f"大学生 {major} 竞赛 报名 2026")
+        queries.append(f"大学生 {major} 竞赛 报名 {year}")
 
     # ── 4. 兴趣/技能相关搜索 ──
     if interests:
-        queries.append(f"2026年 大学生 {interests} 竞赛 报名")
+        queries.append(f"{year}年 大学生 {interests} 竞赛 报名")
     if skills and skills != interests:
         # 技能和兴趣不同时才单独搜
         skill_text = skills[:20]  # 截断过长的技能列表
-        queries.append(f"2026年 大学生 {skill_text} 竞赛 通知")
+        queries.append(f"{year}年 大学生 {skill_text} 竞赛 通知")
 
     # ── 5. 学校相关 ──
     if school:
-        queries.append(f"{school} 竞赛通知 2026 site:edu.cn")
+        queries.append(f"{school} 竞赛通知 {year} site:edu.cn")
 
     # ── 6. 通用排行榜/日历（帮助 LLM 了解竞赛全貌）──
-    queries.append("全国大学生 学科竞赛 排行榜 2026 site:edu.cn")
-    queries.append("2026 大学生竞赛 日历 报名时间")
+    queries.append(f"全国大学生 学科竞赛 排行榜 {year} site:edu.cn")
+    queries.append(f"{year} 大学生竞赛 日历 报名时间")
 
     # ── 7. 年级补充 ──
     if grade in ["大一", "大二"]:
-        queries.append(f"适合{grade}学生 大学生 竞赛 零基础 2026")
+        queries.append(f"适合{grade}学生 大学生 竞赛 零基础 {year}")
 
     # ── 8. 目标维度补充 ──
     if any(g in ["保研加分", "保研"] for g in goals):
         m = major or "大学生"
-        queries.append(f"2026年 {m} 保研加分 竞赛 报名 site:edu.cn")
+        queries.append(f"{year}年 {m} 保研加分 竞赛 报名 site:edu.cn")
         queries.append(f"全国大学生 保研 竞赛 排行榜 综测加分")
 
     if any(g in ["求职直通", "求职", "企业"] for g in goals):
         # 企业赛也按方向来
         if category == "商科":
-            queries.append("2026 大学生 商业挑战赛 企业赛 快消 咨询 金融 报名")
+            queries.append(f"{year} 大学生 商业挑战赛 企业赛 快消 咨询 金融 报名")
         elif category == "工科":
-            queries.append("2026 大学生 企业赛 华为 百度 腾讯 阿里 报名")
+            queries.append(f"{year} 大学生 企业赛 华为 百度 腾讯 阿里 报名")
         elif category == "人文社科":
-            queries.append("2026 大学生 企业赛 品牌策划 营销 内容创作 报名")
+            queries.append(f"{year} 大学生 企业赛 品牌策划 营销 内容创作 报名")
         else:
-            queries.append("2026 大学生 企业竞赛 实习直通 offer 报名")
+            queries.append(f"{year} 大学生 企业竞赛 实习直通 offer 报名")
 
+    level = profile.get("education_level")
+    if level:
+        queries.insert(0, f"{major} {level} 竞赛 参赛对象 报名组别 官方通知")
+    if today.month in (11, 12, 1, 2):
+        adjacent = year + 1 if today.month >= 11 else year - 1
+        queries.insert(1, f"{major} {adjacent} {year} 跨年 大学生竞赛 报名通知")
     return queries
 
 

@@ -49,7 +49,7 @@ export default function settings() {
       <div class="setting-body">
         <h2>参赛画像</h2>
         ${hasProfile
-          ? `<p>${esc(p.school || '')} · ${esc(p.major || '')} · ${esc(p.grade || '')}${skills.length ? ' · 技能 ' + skills.length + ' 项' : ''}</p>`
+          ? `<p>${[p.school, p.major, p.education_level, p.grade, p.time_commitment].filter(Boolean).map(esc).join(' · ')}${skills.length ? ' · 技能 ' + skills.length + ' 项' : ''}</p>`
           : `<p>还没有填写画像，先完善一下吧。</p>`}
       </div>
       <div class="setting-action">

@@ -11,6 +11,7 @@ import { toast } from '../components/toast.js';
 import { store } from '../store.js';
 import { go } from '../router.js';
 import { pollMatchTask, submitMatch } from '../api/match.js';
+import { STATUS, registrationStatus } from '../components/registration.js';
 import { openCompetitionPlan } from '../components/customCompetitions.js';
 
 function sectionHTML(title, list) {
@@ -52,9 +53,10 @@ export function toResultCard(item = {}) {
   return {
     ...item,
     id: local ? local.id : (item.id ?? item._kb_id ?? ''),
+    education_label: item.education_label || local?.education_label,
     alt_name: firstFilled(item.alt_name, local?.alt_name),
     score: Number.isFinite(rawScore) ? Math.max(0, Math.min(100, Math.round(rawScore))) : 0,
-    timing: firstFilled(item.timing, item.registration_deadline, item.deadline_reference, local?.timing) || '时间待确认',
+    timing: firstFilled(item.timing, local?.timing),
     fee: firstFilled(item.fee, item.fee_amount, local?.fee) || '费用待确认',
     form: firstFilled(item.form, item.registration_form, item.participation_type, local?.form) || '形式待确认',
   };
@@ -129,7 +131,7 @@ export default function matchResult(ctx = {}) {
       function showProgress(task) {
         if (task.profile) {
           snapshot = task.profile;
-          profileSummary.textContent = [snapshot.school, snapshot.major, snapshot.grade].filter(Boolean).join(' · ');
+          profileSummary.textContent = [snapshot.school, snapshot.major, snapshot.education_level, snapshot.grade, snapshot.time_commitment].filter(Boolean).join(' · ');
         }
         if (task.status !== 'queued' && task.status !== 'processing') return;
         const stages = task.progress || [];
@@ -228,9 +230,9 @@ export default function matchResult(ctx = {}) {
       }
 
       function renderResult(data = {}) {
-        const open = (data.open || []).map(toResultCard);
-        const closed = (data.closed || []).map(toResultCard);
-        const merged = [...open, ...closed];
+        // 旧记录的 open 可能只有往年月份，重看时统一按核验窗口计算。
+        const merged = Object.keys(STATUS).flatMap(key => data[key] || []).map(toResultCard);
+        const now = Date.now();
         const hasLocal = (id) => String(id).startsWith('public-') || all().some((c) => String(c.id) === String(id));
         if (!merged.length) {
           resultBox.innerHTML = `<div class="empty">
@@ -239,9 +241,10 @@ export default function matchResult(ctx = {}) {
             <p>可以回去调整画像后再试一次。</p>
           </div>`;
         } else {
-          resultBox.innerHTML =
-            sectionHTML('✅ 可报名 / 待确认', open) +
-            sectionHTML('⏸️ 已截止', closed);
+          resultBox.innerHTML = Object.entries(STATUS).map(([key, title]) => {
+            const rows = merged.filter(item => registrationStatus(item, now) === key);
+            return rows.length ? sectionHTML(title, rows) : '';
+          }).join('');
         }
         bindCards(resultBox, {
           onDetail: (id) => {

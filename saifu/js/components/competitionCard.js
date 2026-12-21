@@ -1,5 +1,7 @@
 /** competitionCard.js — 竞赛卡片（P5 列表页 与 P4 结果页共用） */
 
+import { registrationLabel, registrationInfo } from './registration.js';
+
 export function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, (m) =>
     ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
@@ -7,7 +9,7 @@ export function esc(s) {
 
 /** 从知识库字段生成彩色 emoji 标签 */
 function emojiTags(c) {
-  const tags = [];
+  const tags = [{ html: esc(registrationLabel(c)), cls: 'tag-deadline' }];
   if (c.fee) {
     if (c.fee.includes('免费')) tags.push({ html: '🆓 免费', cls: 'tag-score' });
     else tags.push({ html: '💰 ' + c.fee, cls: 'tag-focus' });
@@ -18,7 +20,8 @@ function emojiTags(c) {
     else if (f.includes('团队')) tags.push({ html: '👥 团队', cls: 'tag-cat' });
     else if (f.includes('个人')) tags.push({ html: '🧑 个人', cls: 'tag-cat' });
   }
-  if (c.timing) tags.push({ html: '⏰ ' + c.timing, cls: 'tag-deadline' });
+  if (c.education_label) tags.push({ html: c.education_label, cls: 'tag-cat' });
+
   return tags;
 }
 
@@ -48,6 +51,7 @@ export function competitionCard(c, opt = {}) {
   </div>
   ${alt ? `<div class="comp-alt">🏷️ 简称：${esc(alt)}</div>` : ''}
   <div class="comp-chips">${chips}</div>
+  ${registrationInfo(c, esc)}
   <div class="comp-actions">
     <button class="btn btn-ghost btn-sm" type="button" data-action="detail" data-id="${esc(c.id)}">👁️ 查看详情</button>
     ${opt.showPlan === false ? '' : `<button class="btn btn-primary btn-sm" type="button" data-action="plan" data-id="${esc(c.id)}">🗓️ 开始规划</button>`}
@@ -58,6 +62,7 @@ export function competitionCard(c, opt = {}) {
 /** 卡片网格 + 点击委托（卡片任意处进详情，规划按钮单独拦截） */
 export function bindCards(container, { onDetail, onPlan }) {
   container.addEventListener('click', (e) => {
+    if (e.target.closest('a')) return;
     const btn = e.target.closest('[data-action]');
     if (btn) {
       e.stopPropagation();
@@ -71,6 +76,7 @@ export function bindCards(container, { onDetail, onPlan }) {
   });
 
   container.addEventListener('keydown', (e) => {
+    if (e.target.closest('a, button')) return;
     if (e.key !== 'Enter' && e.key !== ' ') return;
     const card = e.target.closest('.comp-card');
     if (!card) return;

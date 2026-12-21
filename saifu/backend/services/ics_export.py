@@ -30,6 +30,8 @@ def competitions_to_events(competitions, remind_days: int = 7):
     """
     events = []
     for c in competitions or []:
+        if c.get("registration_status") == "pending":
+            continue
         dl = str(c.get("registration_deadline", "") or "").strip()
         if not dl or dl in ("未知", "待公布", "待查", "未找到", "", "None"):
             continue
@@ -40,7 +42,7 @@ def competitions_to_events(competitions, remind_days: int = 7):
         events.append({
             "name": name,
             "date": d,
-            "description": f"【赛赋提醒】{name} 报名截止：{dl}。来源：{c.get('official_url') or c.get('source_url') or '官网'}",
+            "description": f"【赛赋提醒】{name} 报名截止：{dl}。来源：{(c.get('registration') or {}).get('notice_url') or c.get('official_url') or c.get('source_url') or '官网'}",
             "all_day": True,
         })
     return events

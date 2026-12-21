@@ -23,6 +23,8 @@ from services.research import run_research
 from services.ai_client import ServerAPIExhausted
 from services.budget import get_budget_status, is_bankrupt, call_ctx_type, call_ctx_admin, get_analytics
 from services.ics_export import competitions_to_events, build_ics
+from services.registration import GROUPS, annotate
+from services.eligibility import with_education
 from services.planning import PlanGenerationError, generate_plan, get_competition
 from services import custom_competitions, match_history, messages
 from services.schemas import ImportResearchInput, PlanInput, ProfileInput, TargetResearchInput
@@ -263,7 +265,7 @@ async def list_competitions():
     return {
         "success": True,
         "count": len(items),
-        "competitions": items,
+        "competitions": [annotate(with_education(row)) for row in items],
     }
 
 
@@ -386,7 +388,7 @@ async def _run_match(task_id: str, profile_dict: dict, is_admin: bool = False, h
     async def finish(status, result=None, error=None):
         if history:
             owner, record = history
-            count = sum(len(result.get(key, [])) for key in ('open', 'closed')) if result else 0
+            count = sum(len(result.get(key, [])) for key in GROUPS) if result else 0
             record.update(status=status, result=result, error=error, count=count)
             try:
                 await _history_call(match_history.save, owner, record)
@@ -415,7 +417,7 @@ async def _run_match(task_id: str, profile_dict: dict, is_admin: bool = False, h
             if history:
                 await asyncio.to_thread(report, 'summary', '推荐名单已整理，正在生成备赛建议')
             call_ctx_type.set("personal_summary")
-            top_matches = result.get("open", [])[:5]
+            top_matches = [row for key in GROUPS for row in result.get(key, [])][:5]
             summary_data = await asyncio.to_thread(
                 generate_personal_summary, profile_dict, top_matches, api_key=user_llm
             )
@@ -435,14 +437,14 @@ async def _run_match(task_id: str, profile_dict: dict, is_admin: bool = False, h
                     {"type": "时间管理", "detail": "备赛需持续投入，可能与课业冲突", "solution": "制定周计划，拆解为每日小目标"},
                 ]
             if not result.get("summary") or len(str(result.get("summary", "")).strip()) < 10:
-                total_open = len(result.get("open", []))
+                total_open = sum(len(result.get(key, [])) for key in GROUPS[:-1])
                 total_closed = len(result.get("closed", []))
                 top_name = top_matches[0].get("name", "匹配到的竞赛") if top_matches else "匹配到的竞赛"
-                result["summary"] = f"系统为你匹配到 {total_open} 个报名中的竞赛" + (f"和 {total_closed} 个可提前规划的竞赛" if total_closed else "") + f"。建议优先关注 {top_name}，结合你的专业和时间安排重点准备。"
+                result["summary"] = f"系统为你匹配到 {total_open} 个推荐候选，报名状态请查看卡片" + (f"和 {total_closed} 个可提前规划的竞赛" if total_closed else "") + f"。建议优先关注 {top_name}，结合你的专业和时间安排重点准备。"
         except Exception as e:
             logging.warning(f"生成个人总结失败，使用模板兜底: {e}")
             # 模板兜底：即使 LLM 失败，也保证用户能看到总结
-            open_list = result.get("open", [])
+            open_list = [row for key in GROUPS[:-1] for row in result.get(key, [])]
             closed_list = result.get("closed", [])
             top3 = [m.get("name", "") for m in (open_list[:3]) if m.get("name")]
             names_str = "、".join(top3) if top3 else "匹配到的竞赛"
@@ -457,7 +459,7 @@ async def _run_match(task_id: str, profile_dict: dict, is_admin: bool = False, h
             ]
             total_open = len(open_list)
             total_closed = len(closed_list)
-            result["summary"] = f"系统为你匹配到 {total_open} 个报名中的竞赛" + (f"和 {total_closed} 个可提前规划的竞赛" if total_closed else "") + f"。建议优先关注 {names_str}，结合你的专业背景和时间安排，选择匹配度最高的 2-3 个竞赛重点准备。"
+            result["summary"] = f"系统为你匹配到 {total_open} 个推荐候选，报名状态请查看卡片" + (f"和 {total_closed} 个可提前规划的竞赛" if total_closed else "") + f"。建议优先关注 {names_str}，结合你的专业背景和时间安排，选择匹配度最高的 2-3 个竞赛重点准备。"
         await finish('done', result=result)
     except ServerAPIExhausted as e:
         await finish('error', error=str(e))
@@ -704,7 +706,7 @@ async def create_plan(body: PlanInput, request: Request):
     call_ctx_type.set("plan")
     call_ctx_admin.set(_is_admin_request(request))
     try:
-        plan = await asyncio.to_thread(generate_plan, competition)
+        plan = await asyncio.to_thread(generate_plan, competition, body.education_level, body.time_commitment)
     except PlanGenerationError as exc:
         raise HTTPException(status_code=502, detail=str(exc) or "规划生成失败，请稍后重试")
     return {
@@ -735,8 +737,9 @@ async def _custom_call(operation, *args, unavailable="自定义竞赛暂时无�
 async def private_competitions(request: Request, summary: bool = False):
     owner = await _competition_owner(request)
     items = await _custom_call(custom_competitions.list_records, owner)
+    items = [with_education(row) for row in items]
     if summary:
-        keys = ('id', 'name', 'status', 'public_id')
+        keys = ('id', 'name', 'status', 'public_id', 'education_label')
         items = [{key: item[key] for key in keys if key in item} for item in items]
     return {"success": True, "items": items}
 
@@ -748,7 +751,7 @@ async def submit_custom_competition(body: custom_competitions.CompetitionInput, 
     if body.destination == "review" and not body.url:
         raise HTTPException(422, "提交管理员审核时，请填写赛事公开链接")
     record = await _custom_call(custom_competitions.save, owner, body)
-    return {"success": True, "item": record}
+    return {"success": True, "item": with_education(record)}
 
 
 @app.get("/api/admin/competition-submissions")
@@ -760,13 +763,13 @@ async def competition_submissions(request: Request):
 
 
 @app.post("/api/admin/competition-submissions/{submission_id}/publish")
-async def publish_competition(submission_id: str, body: custom_competitions.CompetitionDetails, request: Request):
+async def publish_competition(submission_id: str, body: custom_competitions.Publication, request: Request):
     if not _is_admin_request(request):
         raise HTTPException(401, "请先登录管理面板")
     published = await _custom_call(custom_competitions.publish, submission_id, body)
     if published is None:
         raise HTTPException(409, "该反馈不存在或已经发布，请刷新后查看")
-    return {"success": True, "item": published}
+    return {"success": True, "item": with_education(published)}
 
 
 @app.post("/api/admin/competition-duplicates")
@@ -803,7 +806,7 @@ async def get_private_competition(competition_id: str, request: Request):
     item = await _custom_call(custom_competitions.get, owner, competition_id)
     if item is None:
         raise HTTPException(404, "没有找到该私有竞赛")
-    return {"success": True, "item": item}
+    return {"success": True, "item": with_education(item)}
 
 
 @app.put("/api/custom-competitions/{competition_id}")
@@ -814,12 +817,12 @@ async def update_private_competition_details(competition_id: str, body: custom_c
         raise HTTPException(404, "没有找到该私有竞赛")
     if updated is False:
         raise HTTPException(409, "赛事状态已更新，请刷新后再次编辑")
-    return {"success": True, "item": updated}
+    return {"success": True, "item": with_education(updated)}
 
 
 @app.get("/api/public-custom-competitions")
 async def published_competitions():
-    return {"success": True, "items": await _custom_call(custom_competitions.list_records, "public")}
+    return {"success": True, "items": [with_education(row) for row in await _custom_call(custom_competitions.list_records, "public")]}
 
 
 @app.get("/api/messages")
@@ -841,7 +844,7 @@ async def published_competition(competition_id: str):
     public = await _custom_call(custom_competitions.get, "public", competition_id)
     if public is None:
         raise HTTPException(404, "竞赛不存在")
-    return {"success": True, "item": public}
+    return {"success": True, "item": with_education(public)}
 
 
 @app.post("/api/custom-competitions/{competition_id}/apply-public")
@@ -850,7 +853,7 @@ async def update_private_competition(competition_id: str, request: Request):
     item = await _custom_call(custom_competitions.apply_public_details, owner, competition_id)
     if item is None:
         raise HTTPException(404, "没有可以更新的公开资料")
-    return {"success": True, "item": item}
+    return {"success": True, "item": with_education(item)}
 
 
 @app.post("/api/export/ics")

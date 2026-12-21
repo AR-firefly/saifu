@@ -83,6 +83,7 @@ class ProfileInput(BaseModel):
     school: Optional[str] = ""
     major: Optional[str] = ""
     grade: Optional[str] = ""
+    education_level: Optional[str] = ""
     interests: Optional[str] = Field(
         default="", validation_alias=AliasChoices("interest", "interests")
     )
@@ -137,9 +138,11 @@ class ProfileInput(BaseModel):
 
 
 class PlanInput(BaseModel):
-    """生成竞赛规划的请求体：只接收任务书约定的 competitionId。"""
+    """生成竞赛规划的请求体：兼容仅提交 competitionId 的旧客户端。"""
 
     competitionId: str | int
+    education_level: Optional[str] = ""
+    time_commitment: Optional[str] = ""
 
 
 class ImportResearchInput(BaseModel):
@@ -159,6 +162,7 @@ class TargetResearchInput(BaseModel):
     school: str = ""
     major: str = ""
     grade: str = ""
+    education_level: str = ""
     competition_name: str = ""  # 用户指定的比赛名称
     skills: Optional[str] = ""
     major_category: str = ""

@@ -61,11 +61,11 @@ def verify_competition_claims(competitions, search_results, threshold: float = 0
       _claim_checks:   逐字段的核验明细
       _claim_warning:  未能核实的事实列表（供前端提示）
     """
-    source_text = " ".join(
-        f"{r.get('title', '')} {r.get('content', '')}" for r in (search_results or [])
-    )
+    sources = [f"{r.get('title', '')} {r.get('content', '')}" for r in search_results or []]
 
     for comp in competitions:
+        name = comp.get("name")
+        source_text = " ".join(text for text in sources if name and name in text)
         checks = []
         unverified = []
 
@@ -73,7 +73,11 @@ def verify_competition_claims(competitions, search_results, threshold: float = 0
             value = str(comp.get(field, "") or "").strip()
             if not value or value in _IGNORED:
                 continue
-            ok, score = verify_claim(value, source_text, threshold)
+            if field == "registration_deadline":
+                ok = any(name and name in text and value in text and "报名" in text for text in sources)
+                score = float(ok)
+            else:
+                ok, score = verify_claim(value, source_text, threshold)
             checks.append({
                 "field": field,
                 "value": value,

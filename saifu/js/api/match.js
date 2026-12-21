@@ -1,6 +1,6 @@
 /**
  * api/match.js — 匹配任务提交
- * 画像页提交六个基础字段和可选技能追问；任务编号用于结果页轮询。
+ * 画像页提交在读信息、时间偏好和可选技能追问；任务编号用于结果页轮询。
  */
 
 import { get, post } from './client.js';
@@ -21,6 +21,8 @@ export function buildMatchPayload(profile = {}) {
     school: String(p.school || '').trim(),
     major: String(p.major || '').trim(),
     grade: String(p.grade || '').trim(),
+    education_level: String(p.education_level || '').trim(),
+    time_commitment: String(p.time_commitment || '').trim(),
     skills: asList(p.skills),
     goal: asList(p.goal ?? p.goals),
     interest: asList(p.interest ?? p.interests),

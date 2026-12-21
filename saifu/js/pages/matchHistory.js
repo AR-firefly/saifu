@@ -7,8 +7,8 @@ export function renderMatchHistory(records) {
   return records.map((record) => {
     const status = labels[record.status] || '未知状态';
     const date = new Date(record.created_at * 1000).toLocaleString('zh-CN', { hour12: false });
-    const { school, major, grade } = record.profile || {};
-    const snapshot = [school, major, grade].filter(Boolean).join(' · ');
+    const { school, major, education_level, grade, time_commitment } = record.profile || {};
+    const snapshot = [school, major, education_level, grade, time_commitment].filter(Boolean).join(' · ');
     const summary = status + (record.status === 'done' ? ` · ${record.count} 条推荐` : '');
     return `<a class="match-history-row" href="#/match?task_id=${encodeURIComponent(record.task_id)}">
       <strong>${esc(date)}</strong><span>${esc(snapshot)}</span><span>${esc(summary)}</span>

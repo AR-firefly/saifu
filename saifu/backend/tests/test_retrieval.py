@@ -1,5 +1,6 @@
-"""检索层测试 —— bigram 打分 + 同义词展开，替代原「关键词子串包含」。"""
+"""用固定画像和小型候选集检查召回、排序、证据与参赛学段。"""
 import unittest
+from services.schemas import ProfileInput
 
 from services.knowledge_base import (
     local_match_from_kb,
@@ -36,6 +37,64 @@ class TestSynonymExpansion(unittest.TestCase):
 
 
 class TestLocalMatch(unittest.TestCase):
+    def test_accounting_does_not_match_design_fragment(self):
+        profile = ProfileInput(major="会计学", grade="大二", skills=["Excel"], goal=["保研加分"])
+        results = local_match_from_kb(profile.model_dump())
+        self.assertIn("财会", results[0]["name"])
+        self.assertFalse(any("米兰设计周" in row["name"] for row in results))
+        self.assertIn("财会", results[0]["match_reason"])
+        self.assertNotIn("计学", results[0]["match_reason"])
+
+    def test_digital_media_outweighs_generic_design(self):
+        results = local_match_from_kb({"major": "数字媒体技术", "skills": ["设计"]})
+        self.assertTrue(any(word in results[0]["name"] for word in ("数字艺术", "数字媒体")))
+        self.assertFalse(any("物流设计" in row["name"] for row in results))
+
+    def test_profession_beats_generic_tool(self):
+        for major, expected in [("临床医学", "医学"), ("金融学", "金融")]:
+            with self.subTest(major=major):
+                rows = local_match_from_kb({"major": major, "skills": "数据分析"})
+                self.assertIn(expected, rows[0]["name"])
+
+    def test_scores_do_not_saturate(self):
+        rows = local_match_from_kb({"major": "计算机", "skills": ["Python"]})
+        scores = [row["match_score"] for row in rows]
+        self.assertEqual(scores, sorted(scores, reverse=True))
+        self.assertGreaterEqual(len(set(scores)), 4)
+        self.assertLess(scores.count(scores[0]), 4)
+
+    def test_followup_and_goal_evidence(self):
+        entries = [
+            {"id": "public-a", "name": "软件创意赛", "work_type": "Java"},
+            {"id": "public-b", "name": "软件创意赛", "work_type": "Python", "format": "提供实习"},
+            {"id": "public-c", "name": "实习招聘会"},
+        ]
+        profile = {"major": "软件工程", "skills": ["编程开发"],
+                   "followups": {"编程开发": ["Python"]}, "goals": ["企业实习"]}
+        rows = local_match_from_kb(profile, entries=entries)
+        self.assertEqual([row["_kb_id"] for row in rows], ["public-b", "public-a"])
+        self.assertIn("python", rows[0]["match_reason"])
+        self.assertIn("实习", rows[0]["match_reason"])
+        profile["followups"]["编程开发"] = ["Java"]
+        self.assertEqual(local_match_from_kb(profile, entries=entries)[0]["_kb_id"], "public-a")
+
+    def test_no_padding_or_duplicate_credit(self):
+        entries = [{"id": 1, "name": "计算机大赛"}] * 2
+        plain = local_match_from_kb({"major": "计算机"}, entries=entries)
+        repeated = local_match_from_kb({"major": "计算机", "interest": ["计算机 / 技术"]}, entries=entries)
+        self.assertEqual(len(plain), 1)
+        self.assertEqual(plain, repeated)
+        self.assertEqual(local_match_from_kb({"goals": ["拿奖金"]}, entries=entries), [])
+        self.assertEqual(local_match_from_kb({"skills": "AI"}, entries=[{"name": "RAICOM"}]), [])
+
+    def test_explicit_education_limits(self):
+        entries = [{"id": i, "name": "数学建模", "requirements": req} for i, req in enumerate(
+            ["仅限全日制本科生", "仅限研究生", "仅限本科生和研究生", ""], start=1)]
+        for grade, allowed in [("研一", {2, 3, 4}), ("大三", {1, 3, 4}), ("", {1, 2, 3, 4})]:
+            with self.subTest(grade=grade):
+                rows = local_match_from_kb({"major": "数学", "grade": grade}, entries=entries)
+                self.assertEqual({row["_kb_id"] for row in rows}, allowed)
+
     def test_shumei_recall(self):
         """「数媒」这个简称原版子串匹配不到任何竞赛；现在应命中数字艺术设计大赛。"""
         r = local_match_from_kb({"major": "数媒"}, top_n=10)

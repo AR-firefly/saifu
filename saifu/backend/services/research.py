@@ -2,6 +2,7 @@
 赛赋(SaiFu) 个性化竞赛调研服务 — 基于用户画像 + 知识库生成调研报告。
 """
 from services.ai_client import call_deepseek
+from services.eligibility import eligible
 from services.knowledge_base import (
     get_kb_competition_list, COMPETITION_FACTS,
     local_match_from_kb, enrich_with_facts,
@@ -19,6 +20,7 @@ def _build_research_prompt(user_data: dict) -> str:
     name = user_data.get("name", "未知")
     school = user_data.get("school", "未知")
     major = user_data.get("major", "未知")
+    education_level = user_data.get("education_level") or "未填写"
     grade = user_data.get("grade", "未知")
     interests = user_data.get("interests", "未指定")
     goals = user_data.get("goals", "未指定")
@@ -59,6 +61,7 @@ def _build_research_prompt(user_data: dict) -> str:
 姓名：{name}
 学校：{school}
 专业：{major}
+在读层次：{education_level}（核对组别，未填写不可从年级推断专科或本科）
 年级：{grade}
 专业大类：{major_category}
 兴趣领域：{interests}
@@ -100,7 +103,7 @@ def _build_research_prompt(user_data: dict) -> str:
     {{
       "name": "竞赛全称",
       "level": "国家级/省级/国际级",
-      "deadline": "2026-XX-XX 或 待公布",
+      "deadline": "YYYY-MM-DD 或 待公布",
       "form": "个人赛/团队赛",
       "fee": "免费 或 金额",
       "reason": "为什么适合该用户（结合专业、技能、兴趣、目标，80字内）",
@@ -150,12 +153,7 @@ def _build_research_prompt(user_data: dict) -> str:
 
 def _kb_result_to_recommendation(kb_item: dict) -> dict:
     """将知识库匹配结果转为 research 格式的推荐条目（含模板化 benefits/pitfalls/cat/desc）。"""
-    # 截止日期：优先用 deadline_reference（如"每年5-8月"），其次用 registration_deadline
-    deadline = (
-        kb_item.get("deadline_reference") or
-        kb_item.get("registration_deadline") or
-        "待公布"
-    )
+    deadline = kb_item.get("registration_deadline") or "待公布"
     # 参赛形式：用 registration_form（已修复为真实数据如"团队(3人)"）
     form = kb_item.get("registration_form") or kb_item.get("participation_type", "团队赛")
     # 费用
@@ -215,6 +213,7 @@ def run_research(user_data: dict, api_key: str | dict | None = None) -> dict:
     profile = {
         "school": user_data.get("school", ""),
         "major": user_data.get("major", ""),
+        "education_level": user_data.get("education_level", ""),
         "grade": user_data.get("grade", ""),
         "interests": user_data.get("interests", ""),
         "skills": user_data.get("core_skills") or user_data.get("skills", ""),
@@ -333,6 +332,8 @@ def run_research(user_data: dict, api_key: str | dict | None = None) -> dict:
 
     # ── 步骤 4：用知识库 JSON 补齐所有结果的缺失字段 ──
     merged_recs = [enrich_with_facts(m) for m in merged_recs]
+    merged_recs = [m for m in merged_recs
+                   if eligible(m.get("requirements_text") or m.get("requirements"), profile)]
 
     # ── 步骤 5：为所有结果填充模板字段（benefits/pitfalls/cat/recommend_index）──
     for r in merged_recs:
@@ -404,6 +405,7 @@ def run_targeted_research(profile: dict, api_key: str | dict | None = None) -> d
     competition_name = profile.get("competition_name", "")
     school = profile.get("school", "未知")
     major = profile.get("major", "未知")
+    education_level = profile.get("education_level") or "未填写"
     grade = profile.get("grade", "未知")
     skills = profile.get("skills", "未填写")
     interests = profile.get("interests", "未指定")
@@ -438,6 +440,7 @@ def run_targeted_research(profile: dict, api_key: str | dict | None = None) -> d
 ━━━━━━━━━━━━━━━━
 学校：{school}
 专业：{major}
+在读层次：{education_level}（核对组别，未填写不可从年级推断专科或本科）
 年级：{grade}
 专业大类：{major_category}
 核心技能：{skills}

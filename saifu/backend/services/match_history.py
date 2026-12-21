@@ -51,7 +51,7 @@ def _visible(record):
 
 def new_record(task_id, profile):
     return {"task_id": task_id, "status": "queued", "created_at": time.time(), "run_id": _run_id,
-            "profile": {key: profile[key] for key in ("school", "major", "grade", "skills", "goals", "interests", "followups")},
+            "profile": {key: profile.get(key, "") for key in ("school", "major", "grade", "education_level", "time_commitment", "skills", "goals", "interests", "followups")},
             "progress": [], "count": 0, "result": None, "error": None}
 
 

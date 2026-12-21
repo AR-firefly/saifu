@@ -9,7 +9,10 @@
  * 数据来源：backend/data/84项A类竞赛知识库.json → js/data/competitions.js
  */
 
-import { COMPETITIONS } from '../data/competitions.js';
+import { COMPETITIONS as records } from '../data/competitions.js';
+import { EDUCATION } from '../data/education.js';
+
+const COMPETITIONS = records.map(c => ({ ...c, education_label: EDUCATION[c.id] }));
 
 /** 别名/简称里的分隔符，统一切开当独立关键词 */
 const SEP = /[;；、,，/|]/;

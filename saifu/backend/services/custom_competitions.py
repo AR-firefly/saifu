@@ -1,5 +1,8 @@
 """Store private competitions and administrator submissions in separate collections."""
 import json
+from datetime import datetime
+from services.registration import CHINA, china_now
+from pydantic import model_validator
 import time
 import unicodedata
 import re
@@ -29,6 +32,27 @@ class CompetitionDetails(BaseModel):
     side_events: ShortText = ""
     url: AnyHttpUrl | None = None
     requirements: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1500)] = ""
+
+
+class Publication(CompetitionDetails):
+    registration_start: datetime | None = None
+    registration_end: datetime | None = None
+    notice_url: AnyHttpUrl | None = None
+
+    @model_validator(mode="after")
+    def check_window(self):
+        fields = (self.registration_start, self.registration_end, self.notice_url)
+        if any(fields):
+            if not self.registration_end or not self.notice_url:
+                raise ValueError("请填写报名截止时间与官方通知，开始时间可选")
+            for field in ("registration_start", "registration_end"):
+                value = getattr(self, field)
+                if value is None:
+                    continue
+                setattr(self, field, value.astimezone(CHINA) if value.tzinfo else value.replace(tzinfo=CHINA))
+            if self.registration_start and self.registration_start >= self.registration_end:
+                raise ValueError("截止时间必须晚于开始时间")
+        return self
 
 
 class CompetitionInput(CompetitionDetails):
@@ -148,7 +172,16 @@ def publish(submission_id, body):
         original = {key: submission.get(key) for key in CompetitionDetails.model_fields}
         private = {**original, 'id': private_id, 'created_at': submission['created_at']}
     public_id = 'public-' + private_id.removeprefix('custom-')
-    public = {**body.model_dump(mode='json'), 'id': public_id, 'created_at': time.time()}
+    public = body.model_dump(mode="json", include=set(CompetitionDetails.model_fields))
+    public.update(id=public_id, created_at=time.time())
+    if isinstance(body, Publication) and body.notice_url:
+        public["registration"] = {
+            "source": body.organizer or "管理员核验的公开通知",
+            "notice_url": str(body.notice_url),
+            "start": body.registration_start.isoformat(timespec="minutes") if body.registration_start else None,
+            "end": body.registration_end.isoformat(timespec="minutes"),
+            "verified_at": china_now().isoformat(timespec="minutes"),
+        }
     approved = {**submission, 'status': 'approved', 'public_id': public_id}
     linked_private = {**private, 'status': 'approved', 'public_id': public_id,
                       'published_at': public['created_at'], 'published_name': public['name']}
@@ -164,7 +197,7 @@ def apply_public_details(owner, private_id):
     public = get('public', record['public_id'])
     if not public:
         return None
-    updated = {**record, **{key: public[key] for key in CompetitionDetails.model_fields}, 'updated_from_public': True}
+    updated = {**record, **{key: public[key] for key in CompetitionDetails.model_fields}, 'updated_from_public': True, 'registration': public.get('registration')}
     return updated if _write([(owner, updated)], (owner, record)) else None
 
 
@@ -186,6 +219,8 @@ def update_private(owner, private_id, body):
     if private is None:
         return None
     updated = {**private, **body.model_dump(mode='json'), 'updated_at': time.time()}
+    if any(private.get(key) != updated.get(key) for key in ("name", "url", "timing", "organizer")):
+        updated.pop("registration", None)
     if not _write([(owner, updated)], (owner, private)):
         return False
     return updated

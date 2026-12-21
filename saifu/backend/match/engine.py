@@ -1,16 +1,17 @@
 """
 赛赋(SaiFu) 匹配引擎 — 组织完整的匹配流程：搜索 → LLM匹配 → 常识库校验 → 交叉验证 → 自审查。
 """
-from datetime import date
+from services.registration import group_matches, china_now
 import logging
 import os
 from services import custom_competitions
+from services.eligibility import eligible, with_education
 from services.search import generate_search_queries, search_competitions
 from services.ai_client import call_deepseek_json
 from services.knowledge_base import (
     enrich_with_facts, classify_competition,
     get_benefit_text, get_pitfall_text, find_related_case,
-    local_match_from_kb, get_kb_competition_list,
+    COMPETITION_FACTS, local_match_from_kb, get_kb_competition_list,
     MYTHS, TIPS,
 )
 from services.validation import cross_source_verify, self_review_results
@@ -38,11 +39,10 @@ def _build_knowledge_text():
 - 收费赛标注💰金额+确认学校报销
 - 大一标注门槛是否适合
 
-## ⭐ 优先知识库：教育部认可的A类学科竞赛（优先从以下竞赛中匹配）
-以下竞赛为国家教育部认定的全国大学生学科竞赛，含金量高、综测加分认可度广。匹配时必须优先从其中选择：
+## 内置竞赛参考
 {kb_list}
 
-规则：上述A类竞赛中与学生画像匹配的，match_score 应+5~10分，且在 match_reason 中标注"[A类赛事]"。非A类竞赛的 match_score 正常计算不额外加分。"""
+入库本身不加分。专业、技能和赛道有具体联系才推荐，不能根据竞赛类别承诺保研加分。"""
 
 
 def _build_json_template():
@@ -51,6 +51,7 @@ def _build_json_template():
         "type": "competition或resource",
         "name": "竞赛全称",
         "match_score": 85,
+        "requirements": "本届通知的参赛对象原文，无依据留空",
         "match_reason": "专业匹配度:XX;年级/时间合适度:XX;兴趣/目标契合度:XX",
         "cat": "🏫 学校/教育部类或💼 企业类",
         "benefits": "具体好处(结合本竞赛赛制/作品/用户目标，40-60字，不要复用通用模板)",
@@ -76,38 +77,48 @@ def _build_json_template():
 
 def _build_profile_text(profile: dict) -> str:
     """将用户画像 dict 转为 LLM 可读的文本。"""
-    goals_str = ", ".join(profile.get("goals", [])) if profile.get("goals") else "未指定"
     followups = "；".join(
         f"{skill}：{'、'.join(answers)}" for skill, answers in (profile.get("followups") or {}).items() if answers
     )
     followup_line = f"\n- 技能追问: {followups}" if followups else ""
-    return f"""- 学校: {profile.get('school', '未知')}
-- 专业: {profile.get('major', '未知')}
-- 年级: {profile.get('grade', '未知')}
-- 兴趣/技能: {profile.get('interests', '不限')}
-- 具体技能: {profile.get('skills', profile.get('interests', '未填写'))}{followup_line}
-- 技术方向: {profile.get('tech_directions', '未填写')}
-- 参赛目标: {goals_str}
-- 每周时间投入: {profile.get('time_commitment', '未填写')}
-- 空闲月份: {profile.get('available_months', '未填写')}
-- 寒暑假可备赛: {profile.get('summer_winter', '未填写')}
-- 常用工具: {profile.get('tools', '未填写')}
-- 其他技能说明: {profile.get('other_skills', '无')}
-- 赛事偏好: {profile.get('preference', '不限')}
-- 团队/个人偏好: {profile.get('team_preference', '不限')}
-- 是否有指导老师: {profile.get('has_advisor', '未知')}
-- 是否可跨校: {profile.get('can_cross_school', '未知')}
-- 想避免的竞赛类型: {profile.get('avoid_types', '无')}
-- 过往最高获奖: {profile.get('past_highest_award', '未填写')}
-- 代表性项目: {profile.get('representative_projects', '未填写')}
-- 作品集链接: {profile.get('portfolio_link', '无')}
-- 比赛周期偏好: {profile.get('preferred_duration', '不限')}
-- 比赛形式偏好: {profile.get('preferred_format', '不限')}
-- 报名费预算: {profile.get('fee_budget', '不限')}
-- 语言偏好: {profile.get('language_pref', '不限')}
-- 最低接受获奖: {profile.get('min_award', '不限')}
-- 理想目标: {profile.get('ideal_goal', '未填写')}
-- 策略偏好: {profile.get('strategy', '未填写')}"""
+    fields = (
+        ("school", "学校"),
+        ("major", "专业"),
+        ("education_level", "当前在读层次"),
+        ("grade", "年级"),
+        ("interests", "兴趣"),
+        ("skills", "具体技能"),
+        ("tech_directions", "技术方向"),
+        ("goals", "参赛目标"),
+        ("time_commitment", "每周时间投入"),
+        ("available_months", "空闲月份"),
+        ("summer_winter", "寒暑假可备赛"),
+        ("tools", "常用工具"),
+        ("other_skills", "其他技能说明"),
+        ("preference", "赛事偏好"),
+        ("team_preference", "团队/个人偏好"),
+        ("has_advisor", "是否有指导老师"),
+        ("can_cross_school", "是否可跨校"),
+        ("avoid_types", "想避免的竞赛类型"),
+        ("past_highest_award", "过往最高获奖"),
+        ("representative_projects", "代表性项目"),
+        ("portfolio_link", "作品集链接"),
+        ("preferred_duration", "比赛周期偏好"),
+        ("preferred_format", "比赛形式偏好"),
+        ("fee_budget", "报名费预算"),
+        ("language_pref", "语言偏好"),
+        ("min_award", "最低接受获奖"),
+        ("ideal_goal", "理想目标"),
+        ("strategy", "策略偏好"),
+    )
+    lines = []
+    for key, label in fields:
+        value = profile.get(key)
+        if value:
+            text = "、".join(map(str, value)) if isinstance(value, list) else str(value)
+            lines.append(f"- {label}: {text}")
+    return "\n".join(lines) + followup_line
+
 
 
 def _build_results_text(results: list[dict]) -> str:
@@ -132,16 +143,11 @@ JSON格式(必须严格，每条包含全部字段):
 
 规则(必须严格遵守):
 1. type: 具体竞赛填"competition"，竞赛目录/汇总清单/排行榜填"resource"
-2. match_score=专业匹配(30)+年级合适(20)+兴趣匹配(30)+可操作(20)
+2. match_score 取 0-100 分。优先完整专业方向和技能，其次看兴趣、目标和可投入时间。仅字面片段相同不能作为依据，明确不具备参赛资格的赛事排除。
+2a. 按当前在读层次核对参赛资格和组别。专科含高职专科，职业院校也可能有本科。已知不符时排除，分组时说明适用组别。未填写时不要根据学校或大一至大四推测学历。
+2b. 仅依据明确的每周工作量与时间预算评估可行性。区分比赛时长和每周备赛投入。暂不确定或未提供时不扣分。
 3. recommend_index(1-5): 1=不推荐 2=勉强 3=可以报 4=推荐 5=强烈推荐
-4. match_reason: 三段式"专业匹配度:XX;年级/时间合适度:XX;兴趣/目标契合度:XX"，每段15-25字。禁止使用"待确认""未知""不明确"等模糊词——必须根据学生画像和竞赛常识给出具体评价，不确定时做合理推断即可
-4a. 年级/时间合适度评估框架(必须据此做出具体判断，不准说"待确认"):
-   - 学生年级来自画像(大一~研三)，竞赛通常面向本科/研究生两个层次
-   - 大一/大二: 适合大多数本科竞赛→写"大二可参加，门槛适中"或"适合低年级积累经验"
-   - 大三/大四: 有专业知识积累→写"大三有基础，正是黄金期"或"大四备赛经验足"
-   - 研一~研三: 适合研究生组别→写"研究生组别匹配"或"科研能力匹配"
-   - 时间投入评估：少于5h/周→适合短期冲刺型；5-15h/周→适合大多数竞赛；15h+/周→适合长期备赛
-   - 结合学生画像中的"每周时间投入"和"空闲月份"，与竞赛周期做匹配判断
+4. match_reason: 三段式"专业匹配度:XX;年级/时间合适度:XX;兴趣/目标契合度:XX"。指出画像里的具体技能如何对应赛事要求。没有资格、时间证据时说明需核实，不推断可参赛。
 5. benefits: 写该竞赛独有的具体好处，必须结合赛制/作品类型/用户目标，不要复用固定话术
 6. pitfalls: 企业类必须写⚠️可能不计综测，团队赛必须提组队
 7. cat: 只填"🏫 学校/教育部类"或"💼 企业类"
@@ -149,7 +155,7 @@ JSON格式(必须严格，每条包含全部字段):
 9. type="resource"时，notes写明这个页面列出了哪些竞赛
 10. desc: 100-150字描述竞赛内容+考核形式+赛制流程
 11. official_url: 组委会官网(与source_url区分)，找不到填"未知"
-12. deadline_reference: 仅registration_deadline未知时填写往年规律
+12. 仅在本届官方通知明确写出报名截止时间时填写 registration_deadline。不得使用比赛、作品提交或往年日期代替。往年报名规律仅填 deadline_reference。不得推测开放状态。
 13. focus: 学校/教育部类→"保研加分"；企业类→"企业直通"；门槛低获奖率高→"拿奖率高"；其余→"能力锻炼"
 14. 必须只输出JSON数组"""
 
@@ -186,40 +192,9 @@ def _val(m, *keys):
     return None
 
 
-def _demo_competitions(profile: dict, kb_matches: list[dict]) -> list[dict]:
-    """演示模式：知识库命中不足 9 条时按 id 顺序补足，分数递减，文案用知识库模板补齐。"""
-    from services.knowledge_base import _kb_raw
-
-    out: list[dict] = list(kb_matches)
-    seen = {m.get("name") for m in out}
-    for entry in _kb_raw:
-        if len(out) >= 9:
-            break
-        name = entry.get("name", "")
-        if not name or name in seen:
-            continue
-        seen.add(name)
-        score = max(62, 84 - len(out) * 3)
-        timing = entry.get("timing", "")
-        url = entry.get("url", "")
-        out.append({
-            "type": "competition", "name": name, "match_score": score,
-            "match_reason": ("专业匹配度:知识库语义命中;年级/时间合适度:可按每年固定周期参赛;"
-                             "兴趣/目标契合度:A类赛事优先推荐"),
-            "cat": "🏫 学校/教育部类", "benefits": "", "pitfalls": "",
-            "recommend_index": 5 if score >= 88 else (4 if score >= 80 else 3),
-            "registration_form": entry.get("form", ""),
-            "registration_url": url, "official_url": url,
-            "registration_deadline": timing, "suitable_majors": "",
-            "cross_school_allowed": True,
-            "participation_type": "团队" if "团队" in str(entry.get("form", "")) else "个人",
-            "is_free": str(entry.get("fee", "")) in ("免费", ""),
-            "fee_amount": str(entry.get("fee", "")) or "免费",
-            "notes": entry.get("note", ""), "source_url": url, "source_type": "官方",
-            "desc": str(entry.get("format", ""))[:300],
-            "deadline_reference": timing, "focus": "保研加分,拿奖率高",
-            "_from_kb": True, "_kb_id": entry.get("id"),
-        })
+def _demo_competitions(kb_matches: list[dict]) -> list[dict]:
+    """只展示实际命中的赛事，不按编号凑数。"""
+    out = list(kb_matches)
     for item in out:
         if not item.get("benefits"):
             item["benefits"] = get_benefit_text(item.get("name", ""))
@@ -228,21 +203,23 @@ def _demo_competitions(profile: dict, kb_matches: list[dict]) -> list[dict]:
             item["pitfalls"] = get_pitfall_text(
                 item.get("name", ""), is_team, item.get("is_free", True), item.get("fee_amount", "")
             )
-    out.sort(key=lambda m: m.get("match_score", 0), reverse=True)
     return out
 
 
-def _published_matches(profile):
+def _published_entries():
     try:
-        entries = custom_competitions.list_records('public')
+        return custom_competitions.list_records('public')
     except Exception:
         logging.getLogger(__name__).warning('Published competitions unavailable; using the built-in knowledge base')
         return []
+
+
+def _published_matches(profile, entries):
     records = {entry['id']: entry for entry in entries}
     matches = local_match_from_kb(profile, top_n=10, entries=entries)
     for item in matches:
         entry = records[item['_kb_id']]
-        item.update(source_type='管理员核验', match_reason='根据赛事名称、赛制及参赛要求与画像的关键词匹配',
+        item.update(source_type='管理员核验',
                     cat='已核验公开竞赛', desc=entry.get('requirements') or entry.get('format') or '',
                     notes=entry.get('organizer') or '', fee_amount=entry.get('fee') or '待确认',
                     is_free=entry.get('fee') == '免费', participation_type=entry.get('form') or '',
@@ -261,12 +238,44 @@ def match_competitions(profile: dict, api_key: str | dict | None = None, on_prog
     Returns:
         dict: 匹配结果，包含 open/closed/resources/tips/myths
     """
-    today = date.today().isoformat()
+    today = china_now().date().isoformat()
 
     # ── 步骤 0: 本地知识库优先匹配（A类竞赛，不联网不用LLM）──
     kb_matches = local_match_from_kb(profile)
     kb_matches = [enrich_with_facts(m) for m in kb_matches]
-    published = _published_matches(profile)
+    entries = _published_entries()
+    published = _published_matches(profile, entries)
+    known = {_normalize_name(name): row for name, row in COMPETITION_FACTS.items()}
+    known.update({_normalize_name(row["name"]): row for row in entries})
+
+    # 赛事更名时只用唯一官网作为补充依据，避免把共用网站的不同比赛混在一起。
+    by_site = {}
+    for record in known.values():
+        url = custom_competitions.normalize_url(record.get("url"))
+        if url and by_site.setdefault(url, record) is not record:
+            by_site[url] = None
+
+    def filter_candidates(items):
+        accepted = []
+        for item in items:
+            # 模型不能提供已核验标志。仅采用本地维护或管理员确认的通知。
+            record = known.get(_normalize_name(item["name"]))
+            if record is None:
+                record = by_site.get(custom_competitions.normalize_url(item.get("official_url")))
+            requirements = (record or {}).get("requirements") or item.get("requirements") or item.get("requirements_text")
+            if not isinstance(requirements, str):
+                requirements = ""
+            if eligible(requirements, profile) and eligible(item.get("requirements"), profile):
+                item = {**item, "requirements": requirements}
+                if record:
+                    item["_kb_id"] = record["id"]
+                    item["registration"] = record.get("registration")
+                else:
+                    for key in ("_kb_id", "id", "registration"):
+                        item.pop(key, None)
+                accepted.append(with_education(item))
+        return accepted
+
     approved_names = {custom_competitions.normalize_label(item['name']) for item in published}
     approved_urls = {u for item in published if (u := custom_competitions.normalize_url(item['official_url']))}
 
@@ -275,7 +284,8 @@ def match_competitions(profile: dict, api_key: str | dict | None = None, on_prog
                 any(custom_competitions.normalize_url(item.get(key)) in approved_urls
                     for key in ('registration_url', 'official_url', 'source_url')))
 
-    kb_matches = [item for item in kb_matches if not matches_published(item)] + published
+    kb_matches = filter_candidates([item for item in kb_matches if not matches_published(item)] + published)
+    kb_matches.sort(key=lambda item: item["match_score"], reverse=True)
 
     # ── 步骤 1: 生成搜索词 ──
     queries = generate_search_queries(profile)
@@ -286,7 +296,7 @@ def match_competitions(profile: dict, api_key: str | dict | None = None, on_prog
         import time as _time
         if not on_progress:
             _time.sleep(2.5)
-        demo = _demo_competitions(profile, kb_matches)
+        demo = _demo_competitions(kb_matches)
         if on_progress:
             for start in range(0, len(demo), 3):
                 batch = demo[start:start + 3]
@@ -296,8 +306,7 @@ def match_competitions(profile: dict, api_key: str | dict | None = None, on_prog
             on_progress('demo', f'演示模式已从本地知识库整理出 {len(demo)} 条推荐')
         return {
             "success": True,
-            "open": demo,
-            "closed": [],
+            **group_matches(demo),
             "resources": [],
             "search_queries_used": queries,
             "kb_matches_count": len(demo),
@@ -332,8 +341,7 @@ def match_competitions(profile: dict, api_key: str | dict | None = None, on_prog
                     m["pitfalls"] = get_pitfall_text(name, is_team, m.get("is_free", True), m.get("fee_amount", ""))
             return {
                 "success": True,
-                "open": kb_matches,
-                "closed": [],
+                **group_matches(kb_matches),
                 "resources": [],
                 "search_queries_used": queries,
                 "kb_matches_count": len(kb_matches),
@@ -343,7 +351,7 @@ def match_competitions(profile: dict, api_key: str | dict | None = None, on_prog
         return {
             "success": False,
             "error": "搜索未获取到结果，请检查网络或稍后重试",
-            "open": [], "closed": [], "resources": [],
+            **group_matches([]), "resources": [],
             "search_queries_used": queries,
             "tips": TIPS, "myths": MYTHS,
         }
@@ -369,7 +377,7 @@ def match_competitions(profile: dict, api_key: str | dict | None = None, on_prog
 {rules}
 
 ⚠️ 关键要求:
-- type="competition"的具体竞赛：至少输出6条
+- type="competition"的具体竞赛：只输出有具体匹配依据的赛事，允许少于6条或为空
 - type="resource"的竞赛目录/汇总清单：有多少输出多少
 - match_score < 50 不要输出
 - match_reason 三段式:"专业匹配度:XX;年级/时间合适度:XX;兴趣/目标契合度:XX"
@@ -382,7 +390,7 @@ def match_competitions(profile: dict, api_key: str | dict | None = None, on_prog
         messages=[{"role": "user", "content": open_prompt}],
         api_key=api_key,
     )
-    open_list = validate_competitions(open_list)
+    open_list = filter_candidates(validate_competitions(open_list))
     if on_progress:
         on_progress('upcoming', f'已整理 {len(open_list)} 条可报名或待确认候选，正在补查已截止赛事')
         names = '、'.join(str(item['name']) for item in open_list[:3])
@@ -409,7 +417,7 @@ def match_competitions(profile: dict, api_key: str | dict | None = None, on_prog
         messages=[{"role": "user", "content": closed_prompt}],
         api_key=api_key,
     )
-    closed_list = validate_competitions(closed_list)
+    closed_list = filter_candidates(validate_competitions(closed_list))
     if on_progress:
         on_progress('verify', '候选名单已整理，正在核对关键信息、去重和排序')
 
@@ -512,54 +520,50 @@ def match_competitions(profile: dict, api_key: str | dict | None = None, on_prog
         if not m.get("cat"):
             m["cat"] = "📋 竞赛目录"
 
-    # ── 步骤 9: 合并本地知识库结果（优先）+ LLM 结果 ──
-    competitions = [item for item in competitions if not matches_published(item)]
-    closed_list = [item for item in closed_list if not matches_published(item)]
-    if kb_matches:
-        # 收集已有结果的归一化名称和 URL
-        existing_norms = set()
-        existing_urls = set()
-        for m in competitions:
-            existing_norms.add(_normalize_name(_val(m, "name", "n") or ""))
-            for key in ("registration_url", "official_url", "source_url"):
-                u = (m.get(key) or "").strip().rstrip("/")
-                if u and u not in ("未知", "无", "", "未找到", "暂无"):
-                    existing_urls.add(u)
+    # 跨来源的同一赛事保留联网信息和所在分组，沿用可复现的本地评分、理由及详情 ID。
+    # 已截止的赛事也要参与合并，避免被本地候选重新加入开放列表。
+    # 多个赛道可能共用官网，搜索结果也可能来自同一汇总页。
+    url_owners = {}
+    for candidate in kb_matches:
+        url = custom_competitions.normalize_url(candidate.get("official_url"))
+        if url:
+            url_owners.setdefault(url, set()).add(candidate["_kb_id"])
 
-        # 去重：KB 结果中排除与 LLM 结果重复的
-        unique_kb = []
-        for m in kb_matches:
-            norm = _normalize_name(_val(m, "name", "n") or "")
-            kb_url = (m.get("official_url") or "").strip().rstrip("/")
-            if norm and norm in existing_norms:
-                continue
-            if kb_url and kb_url in existing_urls:
-                continue
-            # 补充 benefits/pitfalls（KB 结果这些字段为空）
-            name = m.get("name", "")
-            if not m.get("benefits"):
-                m["benefits"] = get_benefit_text(name)
-            if not m.get("pitfalls"):
-                is_team = "团队" in str(m.get("participation_type", ""))
-                is_free = m.get("is_free", True)
-                fee = m.get("fee_amount", "")
-                m["pitfalls"] = get_pitfall_text(name, is_team, is_free, fee)
-            unique_kb.append(m)
+    def identity_keys(item):
+        yield ("name", _normalize_name(item["name"]))
+        for field in ("registration_url", "official_url"):
+            url = custom_competitions.normalize_url(item.get(field))
+            if len(url_owners.get(url, ())) == 1:
+                yield ("url", url)
 
-        # KB 结果追加到前面
-        competitions = unique_kb + competitions
+    by_identity = {key: item for item in closed_list + competitions for key in identity_keys(item)}
+    for candidate in kb_matches:
+        existing = next((by_identity[key] for key in identity_keys(candidate)
+                         if key in by_identity and not by_identity[key].get("_from_kb")), None)
+        if existing is not None:
+            for key in ("_kb_id", "_from_kb", "match_score", "match_reason", "recommend_index"):
+                existing[key] = candidate[key]
+            if candidate["source_type"] == "管理员核验":
+                for key in ("name", "official_url", "source_type", "cat"):
+                    existing[key] = candidate[key]
+            continue
 
-        # 整体重新按 match_score 排序（KB 结果分数通常 50-95，LLM 结果分数通常也在这个范围）
-        competitions = sorted(
-            competitions,
-            key=lambda m: int(_val(m, "match_score", "s") or 0),
-            reverse=True
-        )
+        name = candidate["name"]
+        if not candidate.get("benefits"):
+            candidate["benefits"] = get_benefit_text(name)
+        if not candidate.get("pitfalls"):
+            is_team = "团队" in str(candidate.get("participation_type", ""))
+            candidate["pitfalls"] = get_pitfall_text(
+                name, is_team, candidate.get("is_free", True), candidate.get("fee_amount", "")
+            )
+        competitions.append(candidate)
+
+    competitions = filter_candidates(competitions)
+    closed_list = filter_candidates(closed_list)
 
     return {
         "success": True,
-        "open": competitions,
-        "closed": closed_list,
+        **group_matches(competitions + closed_list),
         "resources": resources,
         "search_queries_used": queries,
         "kb_matches_count": len(kb_matches) if kb_matches else 0,
@@ -606,12 +610,13 @@ def generate_personal_summary(profile: dict, top_matches: list, api_key: str | d
         m_name = m.get("name", "未知竞赛")
         m_score = m.get("match_score", "?")
         m_reason = m.get("match_reason", "")
+        m_reason += "，报名状态 " + m.get("registration_status", "pending")
         match_text += f"{i+1}. {m_name} (匹配度:{m_score}%)\n"
         match_text += f"   理由: {m_reason}\n\n"
     if not match_text:
         match_text = "暂未匹配到高适配竞赛"
 
-    prompt = f"""基于以下用户画像和竞赛匹配结果，生成一份个性化的备赛总结。
+    prompt = f"""基于以下用户画像和竞赛匹配结果，生成一份个性化的备赛总结。仅 open 表示正在报名，upcoming 即将开放，pending 时间待确认，closed 已截止。不可推测报名日期。
 
 {profile_text}
 
@@ -621,7 +626,7 @@ def generate_personal_summary(profile: dict, top_matches: list, api_key: str | d
 请返回严格的 JSON（不要其他文字）：
 {{
   "advice": {{
-    "time_plan": "基于用户空闲月份和年级，给出具体的时间规划建议（100-150字）",
+    "time_plan": "根据用户每周可投入时间、空闲月份和年级安排每周任务，时间未知时给弹性建议（100-150字）",
     "skill_improvement": "基于用户当前技能，指出需要补强的方向（100-150字）",
     "team_strategy": "基于用户情况和匹配竞赛特点，给出组队建议（100-150字）"
   }},

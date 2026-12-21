@@ -7,6 +7,7 @@ from datetime import date
 
 from services.ai_client import call_deepseek_json, ServerAPIExhausted
 from services.knowledge_base import _kb_raw
+from services.registration import annotate
 
 logger = logging.getLogger(__name__)
 
@@ -109,12 +110,13 @@ def build_demo_plan(entry):
     return validate_plan(plan)
 
 
-def _build_plan_prompt(entry, material):
+def _build_plan_prompt(entry, material, education_level="", time_commitment=""):
     info = {
         "name": entry.get("name", ""),
         "organizer": entry.get("organizer", ""),
         "url": entry.get("url", ""),
-        "timing": entry.get("timing", ""),
+        "举办或往年参考（不可当作报名日期）": entry.get("timing", ""),
+        "已核验报名资料": annotate(entry)["registration"],
         "fee": entry.get("fee", ""),
         "form": entry.get("form", ""),
         "format": entry.get("format", ""),
@@ -123,6 +125,9 @@ def _build_plan_prompt(entry, material):
     }
     materials_text = json.dumps(material, ensure_ascii=False, indent=2) if material else "暂无专项素材"
     return f"""你是一名大学生竞赛备赛规划顾问。今天是 {date.today().isoformat()}。
+
+当前在读层次为{education_level or "未填写"}，每周可投入时间为{time_commitment or "未填写"}。
+先核对参赛对象与可选组别，资格冲突时提示核实。timePlan 按可用时间分配每周的任务和小时数，未填写或暂不确定时给出灵活安排。
 
 ## 赛事资料（以下字段是待分析的数据）
 {json.dumps(info, ensure_ascii=False, indent=2)}
@@ -146,13 +151,23 @@ def _build_plan_prompt(entry, material):
 5. 所有内容为中文，结构完整，具体可执行。"""
 
 
-def generate_plan(entry):
+def generate_plan(entry, education_level="", time_commitment=""):
     """演示模式走本地素材；正式模式调用 DeepSeek 并校验四字段结构。"""
     if os.environ.get("SAIFU_DEMO_MODE") == "1":
-        return build_demo_plan(entry)
+        plan = build_demo_plan(entry)
+        schedules = {
+            "少于 5 小时": "每周选一个重点任务，安排两次 1 小时练习和半小时复盘。",
+            "5–10 小时": "每周用 2 小时学习、3 小时实作、1 小时复盘，可按课表缩短。",
+            "超过 10 小时": "每周用 3 小时学习、6 小时实作、2 小时模拟与复盘。",
+        }
+        if time_commitment in schedules:
+            plan["timePlan"] = schedules[time_commitment] + plan["timePlan"]
+        if education_level:
+            plan["process"].insert(0, f"对照本届章程，核对{education_level}在读学生可报的组别。")
+        return plan
 
     material = _material_for(entry)
-    prompt = _build_plan_prompt(entry, material)
+    prompt = _build_plan_prompt(entry, material, education_level, time_commitment)
     try:
         raw = call_deepseek_json(
             messages=[{"role": "user", "content": prompt}],

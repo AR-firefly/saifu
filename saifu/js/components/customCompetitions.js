@@ -1,4 +1,5 @@
 import { del, get, post, put } from '../api/client.js';
+import { STATUS, registrationInfo, registrationStatus } from './registration.js';
 import { generatePlan } from '../api/plan.js';
 import { toStoredPlan } from '../pages/plan.js';
 import { store } from '../store.js';
@@ -9,7 +10,7 @@ import { toast } from './toast.js';
 const apiPath = '/api/custom-competitions';
 const publicPath = '/api/public-custom-competitions';
 const fields = [
-  ['name', '竞赛名称（必填）'], ['organizer', '主办单位'], ['timing', '报名或举办时间'],
+  ['name', '竞赛名称（必填）'], ['organizer', '主办单位'], ['timing', '举办或往年时间参考'],
   ['fee', '参赛费用'], ['form', '参赛形式'], ['url', '公开链接（私有可留空）'],
 ];
 const extraFields = [['format', '赛制'], ['work_type', '参赛类别'], ['side_events', '其他赛道'], ['requirements', '参赛要求或备注']];
@@ -64,7 +65,7 @@ function changeSummary(id, item) {
   version++;
   listRequest = null;
   const remaining = (summaries || []).filter(entry => entry.id !== id);
-  rememberSummaries(item ? [{id: item.id, name: item.name, status: item.status, public_id: item.public_id}, ...remaining] : remaining);
+  rememberSummaries(item ? [{id: item.id, name: item.name, status: item.status, public_id: item.public_id, education_label: item.education_label}, ...remaining] : remaining);
   refreshedAt = 0;
 }
 
@@ -166,6 +167,7 @@ export function bindPrivateCompetitions(root, searchInput) {
     section.hidden = !visible.length;
     cards.innerHTML = visible.map(item => `<article class="custom-competition-item competition-heading">
       <h3><a href="#/competitions/${encodeURIComponent(item.id)}">${esc(item.name)}</a> <small class="chip">仅自己可见</small>
+        ${item.education_label ? `<small class="chip">${esc(item.education_label)}</small>` : ''}
         ${item.status === 'pending' ? '<small class="chip">待审核</small>' : ''}
         ${item.status === 'rejected' ? '<small class="chip">未通过审核</small>' : ''}
         ${item.public_id ? '<small class="chip">已有公开版</small>' : ''}</h3>
@@ -205,10 +207,10 @@ function detailFields(item) {
 }
 
 function detailHeader(item, badge) {
-  const tags = [badge, item.timing].filter(Boolean).map(value => `<span class="chip">${esc(value)}</span>`).join(' ');
+  const tags = [badge, STATUS[registrationStatus(item)], item.education_label || '在读层次要求待核实'].filter(Boolean).map(value => `<span class="chip">${esc(value)}</span>`).join(' ');
   const link = /^https?:\/\//i.test(item.url || '')
     ? `<a class="chip" href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">🌐 官网 ↗</a>` : '';
-  return `<div class="detail-head"><h1>${esc(item.name)}</h1><div class="sub">${tags} ${link}</div></div>`;
+  return `<div class="detail-head"><h1>${esc(item.name)}</h1><div class="sub">${tags} ${link}</div>${registrationInfo(item, esc)}</div>`;
 }
 
 export function privateCompetitionPage(id) {
@@ -243,6 +245,7 @@ export function privateCompetitionPage(id) {
         <div class="custom-competition-fields">${[...fields, ...extraFields].map(([key, label]) => `<label>${label}${key === 'requirements'
           ? `<textarea class="input" name="${key}" rows="4" maxlength="1500">${esc(item[key])}</textarea>`
           : `<input class="input" name="${key}" value="${esc(item[key])}" ${key === 'name' ? 'required' : ''} ${key === 'url' ? 'type="url" maxlength="500"' : 'maxlength="120"'}>`}</label>`).join('')}</div>
+        ${item.education_label ? `<small class="chip">${esc(item.education_label)}</small>` : ''}
         ${item.status === 'pending' ? '<p>本次编辑只更新私有副本，已提交的审核资料保持原样。</p>' : ''}
         <button class="btn btn-primary" type="submit">保存修改</button>
         <button class="btn btn-ghost" type="button" id="cancelPrivateEdit">取消</button>
@@ -302,7 +305,7 @@ export async function openCompetitionPlan(item, button, isPrivate = false) {
   if (!signedIn()) { go('/login', {next: location.hash}); return; }
   if (store.getPlan(item.id)) { go('/plans/' + item.id); return; }
   if (planning.has(item.id)) return;
-  if (isPrivate && !confirm('生成规划时，会把本竞赛的填写内容提供给 AI 生成服务。请确认资料可以用于生成规划。')) return;
+  if (isPrivate && !confirm('生成规划时，会把本竞赛的填写内容、已填写的在读层次和每周可投入时间提供给 AI 生成服务。请确认资料可以用于生成规划。')) return;
   const token = store.token;
   const originalLabel = button.textContent;
   planning.add(item.id);
