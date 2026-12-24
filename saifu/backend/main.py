@@ -749,6 +749,12 @@ class SavedPlan(BaseModel):
     weeklyPlan: list[dict] = []
     weeklyBudget: float | None = None
     weeklyBudgetNote: str = ""
+    startDate: str = ""
+    updatedAt: str = ""
+    flow: dict | None = None
+    learningPath: list[dict] = []
+    experienceTips: list[dict] = []
+    timeFit: dict | None = None
     source: str = "api"
     owner: str | None = None
 

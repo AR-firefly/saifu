@@ -36,10 +36,10 @@ export function buildPlanProfile(profile = {}) {
   };
 }
 
-export function generatePlan(competitionId) {
+export function generatePlan(competitionId, profile = store.profile || {}) {
   return post(
     '/api/plan',
-    { competitionId: String(competitionId), ...buildPlanProfile(store.profile || {}) },
+    { competitionId: String(competitionId), ...buildPlanProfile(profile || {}) },
     { timeout: PLAN_REQUEST_TIMEOUT_MS },
   );
 }

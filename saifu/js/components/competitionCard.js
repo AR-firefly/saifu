@@ -50,11 +50,18 @@ function whyHTML(c, id) {
   const strengths = Array.isArray(exp?.strengths) ? exp.strengths.filter((item) => item && typeof item === 'object') : [];
   const gaps = Array.isArray(exp?.gaps) ? exp.gaps.map(String).filter(Boolean) : [];
   const dimensions = Array.isArray(exp?.dimensions)
-    ? exp.dimensions.filter((item) => item && Number.isFinite(Number(item.score))).map((item) => ({
-      key: String(item.key || ''),
-      label: String(item.label || WHY_KIND_LABEL[item.key] || '分项'),
-      score: Math.max(0, Math.min(100, Number(item.score))),
-    })) : [];
+    ? exp.dimensions.map((item) => {
+      if (!item) return null;
+      const raw = item.score;
+      if (raw === null || raw === undefined || (typeof raw === 'string' && raw.trim() === '')) return null;
+      const number = Number(raw);
+      if (!Number.isFinite(number)) return null;
+      return {
+        key: String(item.key || ''),
+        label: String(item.label || WHY_KIND_LABEL[item.key] || '分项'),
+        score: Math.max(0, Math.min(100, number)),
+      };
+    }).filter(Boolean) : [];
   const eligibility = whyEligibility(c);
   const scope = String(c.registration?.scope || '').trim();
   const blocks = [];
