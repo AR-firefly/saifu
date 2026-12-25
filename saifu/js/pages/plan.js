@@ -12,8 +12,7 @@ import { store } from '../store.js';
 import { get } from '../api/client.js';
 import { go } from '../router.js';
 import { generatePlan } from '../api/plan.js';
-import { WINDOWS } from '../data/registration.js';
-import { registrationInfo } from '../components/registration.js';
+import { registrationInfo, registrationLabel, registrationStatus } from '../components/registration.js';
 
 import { importLocalPlans, accountItems, cloudEnabled, loadAccountPlans, needsLoad, refreshOnEntry, removeSavedPlan, savePlan } from '../api/savedPlans.js';
 
@@ -176,45 +175,9 @@ function fitHeadline(fit) {
   return '按已核验日期估算：时间够用';
 }
 
-function registrationWindow(competition) {
-  if (!competition) return null;
-  return WINDOWS[competition._kb_id ?? competition.id] || competition.registration || null;
-}
-
-function asTimestamp(value) {
-  if (!value) return NaN;
-  const raw = text(value);
-  return Date.parse(raw.length === 10 ? raw + 'T00:00:00+08:00' : raw);
-}
-
-function displayDateTime(value) {
-  if (!value) return '尚未核验';
-  const raw = text(value);
-  return raw.slice(0, raw[16] === ':' ? 19 : 16).replace('T', ' ');
-}
-
-/** 报名只由已核验的报名窗口判断；它绝不拿来当备赛截止日。 */
 function registrationOutcome(competition) {
-  const w = registrationWindow(competition);
-  if (!w) return { tone: 'pending', text: '报名时间待确认' };
-  const hasNotice = isHttpUrl(w.notice_url);
-  const end = asTimestamp(w.end);
-  if (!hasNotice || !w.verified_at || !Number.isFinite(end)) {
-    return { tone: 'pending', text: '报名时间待确认' };
-  }
-  const endWithDay = end + (text(w.end).length === 10 ? 86400000 : 0);
-  const start = asTimestamp(w.start);
-  const now = Date.now();
-  if (Number.isFinite(start) && now < start) {
-    return { tone: 'upcoming', text: `报名将于 ${displayDateTime(w.start)} 开放` };
-  }
-  if (now < endWithDay) {
-    return { tone: 'open', text: `可报名至 ${displayDateTime(w.end)}` };
-  }
-  return {
-    tone: 'closed',
-    text: `已截止（${displayDateTime(w.end)}）；新一届以官网通知为准`,
-  };
+  const entry = competition || {};
+  return { tone: registrationStatus(entry), text: registrationLabel(entry) };
 }
 
 function richPlan(p) {

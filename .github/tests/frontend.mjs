@@ -51,3 +51,26 @@ test('match stream uses account headers and falls back on interruption', async (
   assert.deepEqual(states, ['processing', 'done']);
   assert.equal(result.count, 2);
 });
+
+test('集创赛在列表和规划中使用相同的截止日状态', async (t) => {
+  globalThis.window = new EventTarget();
+  const {default: planPage} = await import('../../saifu/js/pages/plan.js');
+  const {competitionCard} = await import('../../saifu/js/components/competitionCard.js');
+  const {byId} = await import('../../saifu/js/api/competitions.js');
+  const entry = byId(31);
+  store.signIn('demo-token', {username:'测试'});
+  store.addPlan({id:31, name:entry.name, source:'api', flow:{steps:[]},
+    timeFit:{status:'unknown'}, learningPath:[{}], weeklyPlan:[]});
+  const clock = t.mock.method(Date, 'now');
+  for (const [instant, label] of [
+    ['2027-03-05T23:59:59+08:00', '🟡 开放时间待确认'],
+    ['2027-03-06T00:00:00+08:00', '⚪ 已截止'],
+  ]) {
+    clock.mock.mockImplementation(() => Date.parse(instant));
+    const html = planPage({params:{id:'31'}}).html;
+    assert.ok(competitionCard(entry).includes(label));
+    assert.ok(html.includes('报名：' + label));
+    assert.ok(html.includes('2027-03-05'));
+    assert.ok(!html.includes('可报名至'));
+  }
+});
